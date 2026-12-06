@@ -225,12 +225,12 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
                     </h2>
                     <div id="collapseInvitations" class="accordion-collapse collapse">
                         <div class="accordion-body p-0">
-                            <table class="table table-hover mb-0">
+                            <table class="table table-hover mb-0 sortable">
                                 <thead class="table-light">
                                 <tr>
-                                    <th>Email</th>
-                                    <th><?= t('status') ?></th>
-                                    <th><?= t('date') ?></th>
+                                    <th data-sort="text">Email</th>
+                                    <th data-sort="text"><?= t('status') ?></th>
+                                    <th data-sort="date"><?= t('date') ?></th>
                                     <th><?= t('action') ?></th>
                                 </tr>
                                 </thead>
@@ -245,7 +245,7 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
                                                 <span class="badge bg-warning text-dark"><?= t('pending') ?></span>
                                             <?php endif; ?>
                                         </td>
-                                        <td><?= date('d/m/Y H:i', strtotime($inv['created_at'])) ?></td>
+                                        <td data-sort-value="<?= strtotime($inv['created_at']) ?>"><?= date('d/m/Y H:i', strtotime($inv['created_at'])) ?></td>
                                         <td>
                                             <form method="POST" class="d-inline">
                                                 <input type="hidden" name="invitation_id" value="<?= $inv['id'] ?>">
@@ -279,18 +279,18 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
                             <?php if (empty($pending_files)): ?>
                                 <p class="text-muted p-3 mb-0"><?= t('no_files_pending') ?></p>
                             <?php else: ?>
-                                <table class="table table-hover mb-0">
+                                <table class="table table-hover mb-0 sortable">
                                     <thead class="table-light">
                                     <tr>
-                                        <th><?= t('file') ?></th>
-                                        <th><?= t('author') ?></th>
+                                        <th data-sort="text"><?= t('file') ?></th>
+                                        <th data-sort="text"><?= t('author') ?></th>
                                         <th><?= t('action') ?></th>
                                     </tr>
                                     </thead>
                                     <tbody>
                                     <?php foreach ($pending_files as $pf): ?>
                                         <tr>
-                                            <td class="align-middle">
+                                            <td class="align-middle" data-sort-value="<?= htmlspecialchars($pf['original_name']) ?>">
                                                 <div class="small text-muted"><?= $pf['path'] ?></div>
                                                 <b><?= htmlspecialchars($pf['original_name']) ?></b>
                                             </td>
@@ -351,12 +351,12 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
                     </div>
                 </div>
                 <div class="card-body p-0">
-                    <table class="table table-hover mb-0" id="folderTable">
+                    <table class="table table-hover mb-0 sortable" id="folderTable">
                         <thead class="table-light">
                         <tr>
-                            <th><?= t('name') ?></th>
-                            <th><?= t('number_of_files') ?></th>
-                            <th><?= t('created_at') ?></th>
+                            <th data-sort="text"><?= t('name') ?></th>
+                            <th data-sort="number"><?= t('number_of_files') ?></th>
+                            <th data-sort="date"><?= t('created_at') ?></th>
                             <th><?= t('action') ?></th>
                         </tr>
                         </thead>
@@ -439,6 +439,7 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
     </div>
 </div>
 <script src="assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+<script src="assets/js/table-sort.js"></script>
 <script>
     const locale = <?= json_encode(locale()) ?>;
     const labels = <?= json_encode([
@@ -461,6 +462,11 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
         return textarea.value;
     };
 
+    const timestamp = value => {
+        const time = value ? new Date(value).getTime() : NaN;
+        return Number.isNaN(time) ? '' : time;
+    };
+
     function openFolder(folderId) {
         fetch(`ambassador.php?folderId=${encodeURIComponent(folderId)}`)
             .then(response => response.json())
@@ -472,7 +478,7 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
                 if (currentFolder) {
                     const previousFolderId = currentFolder.parent_id !== null ? currentFolder.parent_id : 'null';
                     rows.push(`
-                        <tr>
+                        <tr data-sort-pinned>
                             <td>
                                 <button class="btn btn-sm btn-link p-0 text-decoration-none" data-action="open-folder" data-id="${escapeHtml(previousFolderId)}">
                                     📁.. / ${labels.back}
@@ -490,14 +496,14 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
                     // Folder names are stored already HTML-encoded (see FileRepository::createFolder).
                     data.folders.forEach(folder => {
                         rows.push(`
-                            <tr>
-                                <td>
+                            <tr data-sort-group="0">
+                                <td data-sort-value="${escapeHtml(decodeHtmlEntities(folder.name))}">
                                     <button class="btn btn-sm btn-link p-0 text-decoration-none fw-bold" data-action="open-folder" data-id="${escapeHtml(folder.id)}">
                                         📁 ${folder.name}
                                     </button>
                                 </td>
                                 <td>${Number(folder.file_count) || 0}</td>
-                                <td>${folder.created_at ? new Date(folder.created_at).toLocaleString(locale) : ''}</td>
+                                <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? new Date(folder.created_at).toLocaleString(locale) : ''}</td>
                                 <td>
                                     <button class="btn btn-sm btn-outline-danger" data-action="delete-folder" data-id="${escapeHtml(folder.id)}">${labels.delete}</button>
                                 </td>
@@ -510,10 +516,10 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
                     hasContent = true;
                     data.files.forEach(file => {
                         rows.push(`
-                            <tr>
-                                <td>📄 ${escapeHtml(file.original_name)}</td>
+                            <tr data-sort-group="1">
+                                <td data-sort-value="${escapeHtml(file.original_name)}">📄 ${escapeHtml(file.original_name)}</td>
                                 <td></td>
-                                <td>${file.created_at ? new Date(file.created_at).toLocaleString(locale) : ''}</td>
+                                <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? new Date(file.created_at).toLocaleString(locale) : ''}</td>
                                 <td><a href="view.php?id=${escapeHtml(encodeURIComponent(file.id))}" target="_blank" class="btn btn-sm btn-outline-info">${labels.view}</a><button class="btn btn-sm btn-outline-warning" data-action="edit-file" data-id="${escapeHtml(file.id)}" data-name="${escapeHtml(file.original_name)}">${labels.edit}</button><button class="btn btn-sm btn-outline-danger" data-action="delete-file" data-id="${escapeHtml(file.id)}">${labels.delete}</button></td>
                             </tr>
                         `);
