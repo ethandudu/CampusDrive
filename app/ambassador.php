@@ -37,7 +37,7 @@ $error = '';
 
 // Only known message keys are translated: the translations may contain trusted HTML,
 // so arbitrary user input must never reach t().
-$allowedErrorKeys = ['invalid_email_domain', 'email_already_invited'];
+$allowedErrorKeys = ['invalid_email_domain', 'email_already_invited', 'file_access_denied', 'folder_creation_failed'];
 $allowedSuccessKeys = ['invitation_deleted', 'file_renamed', 'invitation_sent'];
 
 if (isset($_GET['error']) && is_string($_GET['error']) && in_array($_GET['error'], $allowedErrorKeys, true)) {
@@ -112,7 +112,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         ? $_POST['parent_id']
         : null;
     if (!empty($folder_name)) {
-        $fileRepository->createFolder($_SESSION['promotion_id'], $parent_id, $folder_name);
+        try {
+            $fileRepository->createFolder($_SESSION['promotion_id'], $parent_id, $folder_name);
+        } catch (RuntimeException) {
+            // Unknown parent folder, or one belonging to another promotion.
+            header('Location: ambassador.php?error=folder_creation_failed');
+            exit;
+        }
     }
     header('Location: ambassador.php?success=folder_created');
     exit;
@@ -121,13 +127,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // Delete folder
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_folder') {
     $folder_id = $_POST['element_id'];
-    $fileRepository->deletePromotionFolder($folder_id);
+    $fileRepository->deletePromotionFolder($_SESSION['promotion_id'], $folder_id);
 }
 
 // Delete file
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_file') {
     $file_id = (string) $_POST['element_id'];
-    $fileRepository->rejectPromotionFile($file_id);
+    $fileRepository->rejectPromotionFile($_SESSION['promotion_id'], $file_id);
 }
 
 // Rename an approved file in this ambassador's promotion.
@@ -144,21 +150,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // Validation or rejection of files
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['file_action'])) {
     $file_id = (string) $_POST['file_id'];
-    $file = $fileRepository->getFile($file_id);
-    $uploader = $file ? $userRepository->getUserDetails((string) $file['user_id']) : null;
+    $file = $fileRepository->getFile($_SESSION['promotion_id'], $file_id);
+    if ($file && $file['promotion_id'] == $_SESSION['promotion_id']) {
+        $uploader = $file ? $userRepository->getUserDetails((string) $file['user_id']) : null;
 
-    if ($_POST['file_action'] === 'approve') {
-        $fileRepository->approvePromotionFile($file_id);
-        if ($file && $uploader && !empty($uploader['email'])) {
-            $fileApprovedEmail = fileApprovedEmailTemplate($file['original_name']);
-            (new Mailer())->sendMail($uploader['email'], $fileApprovedEmail['subject'], $fileApprovedEmail['body']);
+        if ($_POST['file_action'] === 'approve') {
+            $fileRepository->approvePromotionFile($_SESSION['promotion_id'], $file_id);
+            if ($uploader && !empty($uploader['email'])) {
+                $fileApprovedEmail = fileApprovedEmailTemplate($file['original_name']);
+                (new Mailer())->sendMail($uploader['email'], $fileApprovedEmail['subject'], $fileApprovedEmail['body']);
+            }
+        } elseif ($_POST['file_action'] === 'reject') {
+            $fileRepository->rejectPromotionFile($_SESSION['promotion_id'], $file_id);
+            if ($uploader && !empty($uploader['email'])) {
+                $fileRejectedEmail = fileRejectedEmailTemplate($file['original_name']);
+                (new Mailer())->sendMail($uploader['email'], $fileRejectedEmail['subject'], $fileRejectedEmail['body']);
+            }
         }
-    } elseif ($_POST['file_action'] === 'reject') {
-        $fileRepository->rejectPromotionFile($file_id);
-        if ($file && $uploader && !empty($uploader['email'])) {
-            $fileRejectedEmail = fileRejectedEmailTemplate($file['original_name']);
-            (new Mailer())->sendMail($uploader['email'], $fileRejectedEmail['subject'], $fileRejectedEmail['body']);
-        }
+    } else {
+        $error = t('file_access_denied');
     }
 }
 

@@ -141,7 +141,7 @@ final class AdminManagementTest extends TestCase
         $pending = $this->files->getPromotionPendingFiles($promotion);
         $this->assertCount(1, $pending);
         $this->assertNull($pending[0]['uploader_email']);
-        $this->files->approvePromotionFile($pending[0]['id']);
+        $this->files->approvePromotionFile($promotion, $pending[0]['id']);
         $this->assertCount(1, $this->files->getPromotionFolderFiles(null, $promotion)['files']);
         $this->assertCount(1, $this->files->searchFiles('test', $promotion));
         $this->promotions->renameForAdmin($promotion, 'Renamed');
