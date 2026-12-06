@@ -17,6 +17,7 @@ require_once 'utils/mail.php';
 require_once 'utils/config.php';
 require_once 'utils/emailTemplates/welcome.php';
 require_once 'utils/emailTemplates/activate_account.php';
+require_once 'utils/emailTemplates/account_exists.php';
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -109,6 +110,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($token && is_array($invitation)) {
                 $role = $invitation['role'] ?? 'student';
             }
+
+            // Never reveal that an address is already registered: answer exactly as for a new
+            // account and tell the real owner by email instead.
+            if ($userRepository->isEmailRegistered($email)) {
+                $logRepository->logRegister(false, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
+                $accountExistsEmail = accountExistsEmailTemplate($email, rtrim(APP_BASE_URL, '/') . '/login.php');
+                (new Mailer)->sendMail(strtolower($email), $accountExistsEmail['subject'], $accountExistsEmail['body']);
+                header('Location: login.php?registered=' . ($role === 'student' ? '1' : '2'));
+                exit;
+            }
+
             $user = $userRepository->createUser($email, $password, $promo_id, $role);
             $logRepository->logRegister($user[0] == 1, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
             if ($user[0] == 1) {

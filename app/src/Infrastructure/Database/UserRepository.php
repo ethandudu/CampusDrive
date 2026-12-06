@@ -6,6 +6,12 @@ use InvalidArgumentException;
 
 final class UserRepository extends DatabaseRepository
 {
+    /**
+     * Hash of a random, discarded password, checked when the email is unknown so that a login
+     * attempt costs the same time whether or not the account exists. Same cost as PASSWORD_DEFAULT.
+     */
+    private const DUMMY_PASSWORD_HASH = '$2y$12$gqiByudwfFD6.bVw5.faxehqAJ13seW/6kgJZ/HS0Poj.VqaodITW';
+
     public function createUser(string $email, string $password, ?string $promotion_id, string $role): array
     {
         if (!InputSanitizer::isValidEmail($email)) {
@@ -117,6 +123,10 @@ final class UserRepository extends DatabaseRepository
         $user = $stmt->fetch();
 
         if (!$user) {
+            // Spend the same time as a wrong password for an existing account, so response
+            // times do not reveal which email addresses are registered.
+            password_verify($password, self::DUMMY_PASSWORD_HASH);
+            $this->matchesLegacyEncodedPassword($password, self::DUMMY_PASSWORD_HASH);
             return null;
         }
 
@@ -351,7 +361,7 @@ final class UserRepository extends DatabaseRepository
         return $encoded !== null && $encoded !== $password && password_verify($encoded, $hash);
     }
 
-    private function isEmailRegistered(string $email): bool
+    public function isEmailRegistered(string $email): bool
     {
         $stmt = $this->connection()->prepare("SELECT COUNT(*) FROM users WHERE email = ?");
         $stmt->execute([InputSanitizer::sanitize($email)]);
