@@ -29,7 +29,7 @@ final class UserPasswordCompatibilityTest extends TestCase
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         ]);
-        $this->pdo->exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, password TEXT, role TEXT, promotion_id TEXT)');
+        $this->pdo->exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, password TEXT, role TEXT, promotion_id TEXT, activation_token TEXT DEFAULT NULL)');
         $this->users = new UserRepository($this->pdo);
     }
 

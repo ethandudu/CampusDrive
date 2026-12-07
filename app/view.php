@@ -14,7 +14,7 @@ if (!isset($_SESSION['user_id'])) {
 
 $file_id = (string) ($_GET['id'] ?? 0);
 
-$file = $fileRepository->getFile($file_id);
+$file = $fileRepository->getFile($_SESSION['promotion_id'], $file_id);
 
 if (!$file) {
     die(t('file_not_found'));

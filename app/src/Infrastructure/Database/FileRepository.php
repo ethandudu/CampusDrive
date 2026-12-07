@@ -99,10 +99,10 @@ final class FileRepository extends DatabaseRepository
         ];
     }
 
-    public function deletePromotionFolder(string $folder_id): bool
+    public function deletePromotionFolder(string $promotion_id, string $folder_id): bool
     {
-        $folderStmt = $this->connection()->prepare("SELECT id FROM folders WHERE id = ?");
-        $folderStmt->execute([$folder_id]);
+        $folderStmt = $this->connection()->prepare("SELECT id FROM folders WHERE id = ? AND promotion_id = ?");
+        $folderStmt->execute([$folder_id, $promotion_id]);
         $folder = $folderStmt->fetch();
 
         if (!$folder) {
@@ -110,19 +110,19 @@ final class FileRepository extends DatabaseRepository
         }
 
         foreach ($this->getChildFolderIds($folder_id) as $childFolderId) {
-            $this->deletePromotionFolder($childFolderId);
+            $this->deletePromotionFolder($promotion_id, $childFolderId);
         }
 
-        $filesStmt = $this->connection()->prepare("SELECT id FROM files WHERE folder_id = ?");
-        $filesStmt->execute([$folder_id]);
+        $filesStmt = $this->connection()->prepare("SELECT id FROM files WHERE folder_id = ? AND promotion_id = ?");
+        $filesStmt->execute([$folder_id, $promotion_id]);
         $fileIds = $filesStmt->fetchAll(PDO::FETCH_COLUMN);
 
         foreach ($fileIds as $fileId) {
-            $this->rejectPromotionFile((string) $fileId);
+            $this->rejectPromotionFile($promotion_id, (string) $fileId);
         }
 
-        $stmt = $this->connection()->prepare("DELETE FROM folders WHERE id = ?");
-        return $stmt->execute([$folder_id]);
+        $stmt = $this->connection()->prepare("DELETE FROM folders WHERE id = ? AND promotion_id = ?");
+        return $stmt->execute([$folder_id, $promotion_id]);
     }
 
     public function getUserPendingFiles(string $user_id): array
@@ -139,30 +139,30 @@ final class FileRepository extends DatabaseRepository
         return $this->withPaths($stmt->fetchAll(), $promotion_id, 'folder_id');
     }
 
-    public function approvePromotionFile(string $file_id): bool
+    public function approvePromotionFile(string $promotion_id, string $file_id): bool
     {
-        $stmt = $this->connection()->prepare("UPDATE files SET status = 'approved' WHERE id = ?");
-        return $stmt->execute([InputSanitizer::sanitize($file_id)]);
+        $stmt = $this->connection()->prepare("UPDATE files SET status = 'approved' WHERE id = ? AND promotion_id = ?");
+        return $stmt->execute([InputSanitizer::sanitize($file_id), $promotion_id]);
     }
 
-    public function rejectPromotionFile(string $file_id): bool
+    public function rejectPromotionFile(string $promotion_id, string $file_id): bool
     {
-        $fileStmt = $this->connection()->prepare("SELECT file_path FROM files WHERE id = ?");
-        $fileStmt->execute([$file_id]);
+        $fileStmt = $this->connection()->prepare("SELECT file_path FROM files WHERE id = ? AND promotion_id = ?");
+        $fileStmt->execute([$file_id, $promotion_id]);
         $file = $fileStmt->fetch();
 
         if ($file && !empty($file['file_path'])) {
             (new UploadStorage())->delete($file['file_path']);
         }
 
-        $stmt = $this->connection()->prepare("DELETE FROM files WHERE id = ?");
-        return $stmt->execute([$file_id]);
+        $stmt = $this->connection()->prepare("DELETE FROM files WHERE id = ? AND promotion_id = ?");
+        return $stmt->execute([$file_id, $promotion_id]);
     }
 
-    public function getFile(string $file_id): ?array
+    public function getFile(string $promotion_id, string $file_id): ?array
     {
-        $stmt = $this->connection()->prepare("SELECT * FROM files WHERE id = ?");
-        $stmt->execute([InputSanitizer::sanitize($file_id)]);
+        $stmt = $this->connection()->prepare("SELECT * FROM files WHERE id = ? AND promotion_id = ?");
+        $stmt->execute([InputSanitizer::sanitize($file_id), $promotion_id]);
         return $stmt->fetch() ?: null;
     }
 
@@ -175,6 +175,14 @@ final class FileRepository extends DatabaseRepository
         $folderId = $this->connection()->query('SELECT UUID()')->fetchColumn();
         if (!is_string($folderId)) {
             throw new RuntimeException('Could not generate a folder UUID.');
+        }
+
+        $stmt = $this->connection()->prepare("SELECT id FROM folders WHERE id = ? AND promotion_id = ?");
+        $stmt->execute([$parent_id, $promotion_id]);
+        $parentFolder = $stmt->fetch();
+
+        if ($parent_id !== null && !$parentFolder) {
+            throw new RuntimeException('Parent folder does not exist or does not belong to the specified promotion.');
         }
 
         $stmt = $this->connection()->prepare("INSERT INTO folders (id, promotion_id, parent_id, name) VALUES (?, ?, ?, ?)");

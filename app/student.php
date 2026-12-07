@@ -159,7 +159,7 @@ if (!$my_pending_files) {
 <head>
     <meta charset="UTF-8">
     <title><?= t('student_area') ?> - CampusDrive</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
 </head>
 <body class="bg-light">
@@ -234,12 +234,12 @@ if (!$my_pending_files) {
                             <button class="btn btn-outline-secondary" type="button" id="searchButton"><?= t('search') ?></button>
                         </div>
                     </div>
-                    <table class="table table-hover mb-0" id="folderTable">
+                    <table class="table table-hover mb-0 sortable" id="folderTable">
                         <thead class="table-light">
                         <tr>
-                            <th><?= t('name') ?></th>
-                            <th><?= t('number_of_files') ?></th>
-                            <th><?= t('created_at') ?></th>
+                            <th data-sort="text"><?= t('name') ?></th>
+                            <th data-sort="number"><?= t('number_of_files') ?></th>
+                            <th data-sort="date"><?= t('created_at') ?></th>
                             <th><?= t('action') ?></th>
                         </tr>
                         </thead>
@@ -279,7 +279,8 @@ if (!$my_pending_files) {
         </div>
     </div>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
+<script src="assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+<script src="assets/js/table-sort.js"></script>
 <script>
     const locale = <?= json_encode(locale()) ?>;
     const folderStorageKey = <?= json_encode('student_current_folder_' . $promo_id, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
@@ -302,6 +303,11 @@ if (!$my_pending_files) {
         const textarea = document.createElement('textarea');
         textarea.innerHTML = String(value ?? '');
         return textarea.value;
+    };
+
+    const timestamp = value => {
+        const time = value ? new Date(value).getTime() : NaN;
+        return Number.isNaN(time) ? '' : time;
     };
 
     const announcementElement = document.querySelector('#announcement');
@@ -337,7 +343,7 @@ if (!$my_pending_files) {
                 if (currentFolder) {
                     const previousFolderId = currentFolder.parent_id !== null ? currentFolder.parent_id : 'null';
                     rows.push(`
-                        <tr>
+                        <tr data-sort-pinned>
                             <td>
                                 <button class="btn btn-sm btn-link p-0 text-decoration-none" data-folder-id="${escapeHtml(previousFolderId)}">
                                     📁.. / ${labels.back}
@@ -355,14 +361,14 @@ if (!$my_pending_files) {
                     // Folder names are stored already HTML-encoded (see FileRepository::createFolder).
                     data.folders.forEach(folder => {
                         rows.push(`
-                            <tr>
-                                <td>
+                            <tr data-sort-group="0">
+                                <td data-sort-value="${escapeHtml(decodeHtmlEntities(folder.name))}">
                                     <button class="btn btn-sm btn-link p-0 text-decoration-none fw-bold" data-folder-id="${escapeHtml(folder.id)}">
                                         📁 ${folder.name}
                                     </button>
                                 </td>
                                 <td>${Number(folder.file_count) || 0}</td>
-                                <td>${folder.created_at ? new Date(folder.created_at).toLocaleString(locale) : ''}</td>
+                                <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? new Date(folder.created_at).toLocaleString(locale) : ''}</td>
                                 <td></td>
                             </tr>
                         `);
@@ -373,10 +379,10 @@ if (!$my_pending_files) {
                     hasContent = true;
                     data.files.forEach(file => {
                         rows.push(`
-                            <tr>
-                                <td>📄 ${escapeHtml(file.original_name)}</td>
+                            <tr data-sort-group="1">
+                                <td data-sort-value="${escapeHtml(file.original_name)}">📄 ${escapeHtml(file.original_name)}</td>
                                 <td></td>
-                                <td>${file.created_at ? new Date(file.created_at).toLocaleString(locale) : ''}</td>
+                                <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? new Date(file.created_at).toLocaleString(locale) : ''}</td>
                                 <td><a href="view.php?id=${escapeHtml(encodeURIComponent(file.id))}" target="_blank" class="btn btn-sm btn-outline-info">${labels.view}</a></td>
                             </tr>
                         `);
@@ -406,23 +412,23 @@ if (!$my_pending_files) {
             .then(response => response.json())
             .then(({folders = [], files = []}) => {
                 const rows = folders.map(folder => `
-                    <tr>
-                        <td>
+                    <tr data-sort-group="0">
+                        <td data-sort-value="${escapeHtml(decodeHtmlEntities(folder.name))}">
                             <div class="small text-muted">${folder.path}</div>
                             <button class="btn btn-sm btn-link p-0 text-decoration-none fw-bold" data-folder-id="${escapeHtml(folder.id)}">
                                 📁 ${folder.name}
                             </button>
                         </td>
                         <td>${Number(folder.file_count) || 0}</td>
-                        <td>${folder.created_at ? new Date(folder.created_at).toLocaleString(locale) : ''}</td>
+                        <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? new Date(folder.created_at).toLocaleString(locale) : ''}</td>
                         <td></td>
                     </tr>
                 `);
                 files.forEach(file => rows.push(`
-                    <tr>
-                        <td>📄 <div class="small text-muted">${file.path}</div>${escapeHtml(file.original_name)}</td>
+                    <tr data-sort-group="1">
+                        <td data-sort-value="${escapeHtml(file.original_name)}">📄 <div class="small text-muted">${file.path}</div>${escapeHtml(file.original_name)}</td>
                         <td></td>
-                        <td>${file.created_at ? new Date(file.created_at).toLocaleString(locale) : ''}</td>
+                        <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? new Date(file.created_at).toLocaleString(locale) : ''}</td>
                         <td><a href="view.php?id=${escapeHtml(encodeURIComponent(file.id))}" target="_blank" class="btn btn-sm btn-outline-info">${labels.view}</a></td>
                     </tr>
                 `));
