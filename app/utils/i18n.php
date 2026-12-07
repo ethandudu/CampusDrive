@@ -19,6 +19,9 @@ function translations(): array
     static $translations = [
         'fr' => [
             'admin_logs' => 'Journaux', 'admin_logs_search' => 'Rechercher par e-mail, IP ou identifiant',
+            'admin_logs_confirm_title' => 'Accès aux journaux',
+            'admin_logs_confirm_body' => 'Les journaux contiennent des données personnelles (adresses e-mail, adresses IP). Votre consultation sera enregistrée conformément au RGPD. Voulez-vous continuer ?',
+            'admin_logs_confirm_open' => 'Ouvrir les journaux',
             'admin_logs_all_actions' => 'Toutes les actions', 'admin_logs_all_statuses' => 'Tous les statuts',
             'admin_logs_success' => 'Succès', 'admin_logs_failure' => 'Échec', 'admin_logs_date' => 'Date',
             'admin_logs_ip' => 'Adresse IP', 'admin_logs_none' => 'Aucun journal trouvé.',
@@ -178,6 +181,9 @@ function translations(): array
         ],
         'en' => [
             'admin_logs' => 'Logs', 'admin_logs_search' => 'Search by email, IP or user ID',
+            'admin_logs_confirm_title' => 'Access to logs',
+            'admin_logs_confirm_body' => 'Logs contain personal data (email addresses, IP addresses). Your access will be recorded in accordance with the GDPR. Do you want to continue?',
+            'admin_logs_confirm_open' => 'Open logs',
             'admin_logs_all_actions' => 'All actions', 'admin_logs_all_statuses' => 'All statuses',
             'admin_logs_success' => 'Success', 'admin_logs_failure' => 'Failure', 'admin_logs_date' => 'Date',
             'admin_logs_ip' => 'IP address', 'admin_logs_none' => 'No logs found.',

@@ -86,7 +86,7 @@ $promotions = $promotionRepository->getPendingPromotions();
         <div>
             <a href="admin_users.php" class="btn btn-secondary"><?= t('manage_users') ?></a>
             <a href="admin_promotions.php" class="btn btn-secondary"><?= t('manage_promotions') ?></a>
-            <a href="admin_logs.php" class="btn btn-secondary"><?= t('admin_logs') ?></a>
+            <a href="admin_logs.php" class="btn btn-secondary" data-bs-toggle="modal" data-bs-target="#logsConfirmModal"><?= t('admin_logs') ?></a>
             <a href="admin_settings.php" class="btn btn-secondary"><?= t('global_settings') ?></a>
         </div>
     </div>
@@ -177,6 +177,23 @@ $promotions = $promotionRepository->getPendingPromotions();
                         </tbody>
                     </table>
                 <?php endif; ?>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="modal fade" id="logsConfirmModal" tabindex="-1" aria-labelledby="logsConfirmModalTitle" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="logsConfirmModalTitle"><?= t('admin_logs_confirm_title') ?></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= t('cancel') ?>"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-warning mb-0" role="alert"><?= t('admin_logs_confirm_body') ?></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= t('cancel') ?></button>
+                <a href="admin_logs.php" class="btn btn-warning"><?= t('admin_logs_confirm_open') ?></a>
             </div>
         </div>
     </div>
