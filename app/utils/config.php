@@ -40,6 +40,23 @@ define('APP_BASE_URL', $campusDriveEnv('APP_BASE_URL', 'https://campusdrive.fr')
 define('UNIVERSITY_EMAIL_DOMAINS', $campusDriveList($campusDriveEnv('UNIVERSITY_EMAIL_DOMAINS', '')));
 define('admin_email', $campusDriveEnv('ADMIN_EMAIL', ''));
 
+// S3 configuration
+if ($campusDriveEnv('S3_ENDPOINT', '') !== '') {
+    define('S3_ENDPOINT', $campusDriveEnv('S3_ENDPOINT'));
+}
+if ($campusDriveEnv('S3_ACCESS_KEY', '') !== '') {
+    define('S3_ACCESS_KEY', $campusDriveEnv('S3_ACCESS_KEY'));
+}
+if ($campusDriveEnv('S3_SECRET_KEY', '') !== '') {
+    define('S3_SECRET_KEY', $campusDriveEnv('S3_SECRET_KEY'));
+}
+if ($campusDriveEnv('S3_BUCKET_FILES', '') !== '') {
+    define('S3_BUCKET_FILES', $campusDriveEnv('S3_BUCKET_FILES'));
+}
+if ($campusDriveEnv('S3_BUCKET_QUARANTINE', '') !== '') {
+    define('S3_BUCKET_QUARANTINE', $campusDriveEnv('S3_BUCKET_QUARANTINE'));
+}
+
 // Optional settings: only defined when their variable is set and not empty.
 if ($campusDriveEnv('UPLOAD_DIR', '') !== '') {
     define('UPLOAD_DIR', $campusDriveEnv('UPLOAD_DIR'));
