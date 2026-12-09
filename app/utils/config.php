@@ -56,6 +56,10 @@ if ($campusDriveEnv('S3_BUCKET_FILES', '') !== '') {
 if ($campusDriveEnv('S3_BUCKET_QUARANTINE', '') !== '') {
     define('S3_BUCKET_QUARANTINE', $campusDriveEnv('S3_BUCKET_QUARANTINE'));
 }
+define('S3_REGION', $campusDriveEnv('S3_REGION', 'us-east-1'));
+if ($campusDriveEnv('S3_USE_PATH_STYLE', '') !== '') {
+    define('S3_USE_PATH_STYLE', $campusDriveBool('S3_USE_PATH_STYLE'));
+}
 
 // Optional settings: only defined when their variable is set and not empty.
 if ($campusDriveEnv('UPLOAD_DIR', '') !== '') {

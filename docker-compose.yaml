@@ -1,3 +1,9 @@
+x-seaweed: &seaweed
+  image: chrislusf/seaweedfs:${SEAWEEDFS_TAG:-4.57}
+  restart: unless-stopped
+  networks:
+    - storage_network
+
 services:
   mariadb:
     image: mariadb:12
@@ -12,7 +18,7 @@ services:
       - mariadb_data:/var/lib/mysql
       - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     networks:
-        - campusdrive_network
+      - campusdrive_network
 
   php:
     build: .
@@ -24,6 +30,7 @@ services:
       - uploads_data:/var/www/uploads
     depends_on:
       - mariadb
+      - seaweed-s3
     environment:
       MYSQL_HOST: ${MYSQL_HOST:-mariadb}
       MYSQL_DATABASE: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}
@@ -44,10 +51,19 @@ services:
       CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
       CLAMAV_PORT: ${CLAMAV_PORT:-3310}
       CLAMAV_TIMEOUT: ${CLAMAV_TIMEOUT:-45}
+      # Stockage S3 (SeaweedFS)
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://seaweed-s3:8333}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET_FILES: ${S3_BUCKET_FILES:-campusdrive-files}
+      S3_BUCKET_QUARANTINE: ${S3_BUCKET_QUARANTINE:-campusdrive-quarantine}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      S3_USE_PATH_STYLE: ${S3_USE_PATH_STYLE:-true}
     restart: unless-stopped
     networks:
-        - campusdrive_network
-        - scanner_network
+      - campusdrive_network
+      - scanner_network
+      - storage_network
 
   clamav:
     image: clamav/clamav:1.4_base
@@ -66,13 +82,102 @@ services:
     networks:
       - scanner_network
 
+  seaweed-master:
+    <<: *seaweed
+    command: >
+      master
+      -ip=seaweed-master
+      -ip.bind=0.0.0.0
+      -mdir=/data
+      -volumeSizeLimitMB=1024
+    volumes:
+      - seaweed_master_data:/data
+
+  seaweed-volume:
+    <<: *seaweed
+    command: >
+      volume
+      -mserver=seaweed-master:9333
+      -ip=seaweed-volume
+      -ip.bind=0.0.0.0
+      -port=8080
+      -dir=/data
+      -max=0
+    volumes:
+      - seaweed_volume_data:/data
+    depends_on:
+      - seaweed-master
+
+  seaweed-filer:
+    <<: *seaweed
+    command: >
+      filer
+      -master=seaweed-master:9333
+      -ip=seaweed-filer
+      -ip.bind=0.0.0.0
+      -defaultStoreDir=/data/filerldb2
+    volumes:
+      - seaweed_filer_data:/data
+    depends_on:
+      - seaweed-master
+      - seaweed-volume
+
+  # The S3 identity config is generated from .env at startup, so the keys live in one place.
+  seaweed-s3:
+    <<: *seaweed
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        printf '{"identities":[{"name":"campusdrive","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}\n' \
+          "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" > /tmp/s3.json
+        exec weed s3 -filer=seaweed-filer:8888 -ip.bind=0.0.0.0 -port=8333 -config=/tmp/s3.json
+    depends_on:
+      - seaweed-filer
+
+  # Create the bucket on startup if it doesn't exist, then stop.
+  seaweed-init:
+    image: amazon/aws-cli:latest
+    restart: "no"
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET_FILES: ${S3_BUCKET_FILES:-campusdrive-files}
+      S3_BUCKET_QUARANTINE: ${S3_BUCKET_QUARANTINE:-campusdrive-quarantine}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for b in "$$S3_BUCKET_FILES" "$$S3_BUCKET_QUARANTINE"; do
+          ok=0
+          for i in $$(seq 1 30); do
+            aws --endpoint-url http://seaweed-s3:8333 s3api head-bucket --bucket "$$b" 2>/dev/null && ok=1 && break
+            aws --endpoint-url http://seaweed-s3:8333 s3api create-bucket --bucket "$$b" 2>/dev/null && ok=1 && break
+            sleep 2
+          done
+          [ "$$ok" = 1 ] || { echo "Unable to create bucket $$b" >&2; exit 1; }
+        done
+        echo "Buckets ready: $$S3_BUCKET_FILES, $$S3_BUCKET_QUARANTINE"
+    depends_on:
+      - seaweed-s3
+    networks:
+      - storage_network
+
 volumes:
   mariadb_data:
   uploads_data:
   clamav_data:
+  seaweed_master_data:
+  seaweed_volume_data:
+  seaweed_filer_data:
 
 networks:
-    campusdrive_network:
-      driver: bridge
-    scanner_network:
-      driver: bridge
+  campusdrive_network:
+    driver: bridge
+  scanner_network:
+    driver: bridge
+  storage_network:
+    driver: bridge
+    internal: true
