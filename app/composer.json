@@ -20,7 +20,8 @@
             "CampusDrive\\Infrastructure\\Database\\": "src/Infrastructure/Database/",
             "CampusDrive\\Infrastructure\\Security\\": "src/Infrastructure/Security/",
             "CampusDrive\\Infrastructure\\Session\\": "src/Infrastructure/Session/",
-            "CampusDrive\\Infrastructure\\Storage\\": "src/Infrastructure/Storage/"
+            "CampusDrive\\Infrastructure\\Storage\\": "src/Infrastructure/Storage/",
+            "CampusDrive\\Infrastructure\\Queue\\": "src/Infrastructure/Queue/"
         }
     },
     "autoload-dev": {
