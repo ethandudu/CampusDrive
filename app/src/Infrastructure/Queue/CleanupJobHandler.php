@@ -1,0 +1,55 @@
+<?php
+
+namespace CampusDrive\Infrastructure\Queue;
+
+use CampusDrive\Infrastructure\Storage\FileStorage;
+use CampusDrive\Infrastructure\Storage\ObjectKey;
+use CampusDrive\Infrastructure\Storage\StorageArea;
+use CampusDrive\Infrastructure\Storage\StorageException;
+use PDO;
+
+/**
+ * Housekeeping: removes finished jobs, and the rows (and leftover quarantine objects) of uploads
+ * that were refused as infected or could not be scanned, once users have had time to see the outcome.
+ */
+final class CleanupJobHandler implements JobHandler
+{
+    public function __construct(
+        private readonly PDO $db,
+        private readonly FileStorage $storage,
+        private readonly DatabaseJobQueue $queue,
+        private readonly int $keepDays = 7,
+    ) {
+    }
+
+    public function type(): JobType
+    {
+        return JobType::Cleanup;
+    }
+
+    public function handle(Job $job): void
+    {
+        $this->queue->purgeDone($this->keepDays);
+
+        $stmt = $this->db->prepare(
+            "SELECT id, promotion_id, file_path FROM files
+              WHERE processing_status IN ('infected', 'failed')
+                AND storage_backend = 's3'
+                AND COALESCE(processed_at, created_at) < NOW() - INTERVAL ? DAY
+              LIMIT 200"
+        );
+        $stmt->execute([$this->keepDays]);
+
+        foreach ($stmt->fetchAll() as $file) {
+            try {
+                $key = ObjectKey::forFile((string) $file['promotion_id'], (string) $file['file_path']);
+                $this->storage->delete(StorageArea::Quarantine, $key);
+            } catch (StorageException $e) {
+                continue; // try again at the next run
+            } catch (\InvalidArgumentException) {
+                // malformed legacy name: no object can exist under it
+            }
+            $this->db->prepare('DELETE FROM files WHERE id = ?')->execute([$file['id']]);
+        }
+    }
+}
