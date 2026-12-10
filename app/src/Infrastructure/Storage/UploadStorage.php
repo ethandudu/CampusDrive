@@ -2,85 +2,82 @@
 
 namespace CampusDrive\Infrastructure\Storage;
 
-use CampusDrive\Infrastructure\Queue\JobQueue;
-use CampusDrive\Infrastructure\Queue\JobType;
-use InvalidArgumentException;
-use PDO;
-use Throwable;
-
 /**
- * Accepts an upload without scanning it: stores it in quarantine, records it as "uploaded" and queues
- * a scan job. The row and the job are created in one transaction; if anything fails the quarantine
- * object is removed again.
+ * Stores uploaded files outside the web root so they can only be reached
+ * through view.php, which enforces the access rules.
  */
-final class UploadService
+final class UploadStorage
 {
-    public function __construct(
-        private readonly PDO $db,
-        private readonly FileStorage $storage,
-        private readonly JobQueue $queue,
-    ) {
-    }
+    private string $directory;
 
-    /**
-     * @return string the new file id
-     * @throws InvalidArgumentException when the target folder does not belong to the promotion
-     * @throws StorageException when the object could not be stored
-     */
-    public function submit(
-        string $temporaryPath,
-        string $extension,
-        string $mimeType,
-        string $userId,
-        string $promotionId,
-        string $displayName,
-        ?string $folderId,
-    ): string {
-        if ($folderId !== null && !$this->folderBelongsToPromotion($folderId, $promotionId)) {
-            throw new InvalidArgumentException('Folder does not belong to the promotion.');
-        }
-
-        $storedName = 'file_' . bin2hex(random_bytes(16)) . '.' . $extension;
-        $key = ObjectKey::forFile($promotionId, $storedName);
-        $size = filesize($temporaryPath);
-        $sha256 = hash_file('sha256', $temporaryPath);
-        if ($size === false || $sha256 === false) {
-            throw new StorageException('Unable to read the uploaded file.');
-        }
-
-        $this->storage->put(StorageArea::Quarantine, $key, $temporaryPath, $mimeType);
-
-        try {
-            $fileId = (string) $this->db->query('SELECT UUID()')->fetchColumn();
-            $this->db->beginTransaction();
-            $this->db->prepare(
-                "INSERT INTO files
-                    (id, user_id, promotion_id, original_name, file_path, file_type, folder_id, status,
-                     storage_backend, processing_status, size_bytes, sha256)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 's3', 'uploaded', ?, ?)"
-            )->execute([$fileId, $userId, $promotionId, $displayName, $storedName, $mimeType, $folderId, $size, $sha256]);
-            $this->queue->enqueue(JobType::Scan, $fileId, ['key' => $key]);
-            $this->db->commit();
-
-            return $fileId;
-        } catch (Throwable $e) {
-            if ($this->db->inTransaction()) {
-                $this->db->rollBack();
-            }
-            try {
-                $this->storage->delete(StorageArea::Quarantine, $key);
-            } catch (StorageException) {
-                // A leftover quarantine object is harmless: it is never served.
-            }
-            throw $e;
-        }
-    }
-
-    private function folderBelongsToPromotion(string $folderId, string $promotionId): bool
+    public function __construct(?string $directory = null)
     {
-        $stmt = $this->db->prepare('SELECT 1 FROM folders WHERE id = ? AND promotion_id = ?');
-        $stmt->execute([$folderId, $promotionId]);
+        $this->directory = rtrim($directory ?? self::defaultDirectory(), '/\\');
+    }
 
-        return $stmt->fetchColumn() !== false;
+    public function directory(): string
+    {
+        return $this->directory;
+    }
+
+    public function generateName(string $extension): string
+    {
+        return 'file_' . bin2hex(random_bytes(16)) . '.' . $extension;
+    }
+
+    public function prepareDirectory(): bool
+    {
+        if (!is_dir($this->directory) && !mkdir($this->directory, 0750, true) && !is_dir($this->directory)) {
+            return false;
+        }
+
+        return is_writable($this->directory);
+    }
+
+    public function pathFor(string $storedName): string
+    {
+        return $this->directory . DIRECTORY_SEPARATOR . basename($storedName);
+    }
+
+    public function find(string $storedName): ?string
+    {
+        $name = basename($storedName);
+        if ($name === '') {
+            return null;
+        }
+
+        $directory = $this->directory;
+        $path = $directory . DIRECTORY_SEPARATOR . $name;
+        if (is_file($path)) {
+            return $path;
+        }
+
+        return null;
+    }
+
+    public function delete(string $storedName): void
+    {
+        $name = basename($storedName);
+        if ($name === '') {
+            return;
+        }
+
+        $directory = $this->directory;
+        $path = $directory . DIRECTORY_SEPARATOR . $name;
+        if (is_file($path) && !unlink($path)) {
+            throw new \RuntimeException('Could not delete uploaded file: ' . $name);
+        }
+    }
+
+
+    private static function defaultDirectory(): string
+    {
+        $configured = defined('UPLOAD_DIR') ? (string) constant('UPLOAD_DIR') : '';
+        if ($configured !== '') {
+            return $configured;
+        }
+
+        // Sibling of the web root (app/): /var/www/uploads in the Docker image.
+        return dirname(__DIR__, 4) . DIRECTORY_SEPARATOR . 'uploads';
     }
 }
