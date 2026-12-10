@@ -1,11 +1,13 @@
 <?php
+use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\FileRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\SettingsRepository;
-use CampusDrive\Infrastructure\Security\ClamAvScanner;
-use CampusDrive\Infrastructure\Storage\ScannedUpload;
-use CampusDrive\Infrastructure\Storage\UploadStorage;
+use CampusDrive\Infrastructure\Queue\DatabaseJobQueue;
+use CampusDrive\Infrastructure\Storage\S3FileStorage;
+use CampusDrive\Infrastructure\Storage\StorageException;
+use CampusDrive\Infrastructure\Storage\UploadService;
 
 require_once 'utils/db.php';
 
@@ -41,16 +43,16 @@ if (isset($_GET['search'])) {
     $term = trim((string) $_GET['search']);
     header('Content-Type: application/json');
     echo json_encode($term === '' ? ['folders' => [], 'files' => []] : [
-        'folders' => $fileRepository->searchFolders($term, $promo_id),
-        'files' => $fileRepository->searchFiles($term, $promo_id),
+            'folders' => $fileRepository->searchFolders($term, $promo_id),
+            'files' => $fileRepository->searchFiles($term, $promo_id),
     ]);
     exit;
 }
 
 if (isset($_GET['folderId'])) {
     $folder_id = ($_GET['folderId']) && $_GET['folderId'] !== 'null' && $_GET['folderId'] !== ''
-        ? $_GET['folderId']
-        : null;
+            ? $_GET['folderId']
+            : null;
     $folder_details = $fileRepository->getPromotionFolderFiles($folder_id, $promo_id);
 
     header('Content-Type: application/json');
@@ -62,13 +64,13 @@ if (isset($_GET['folderId'])) {
 $settingsRepository = new SettingsRepository();
 $adminAnnouncement = $settingsRepository->getEnabledAnnouncement();
 $announcement_storage_key = $adminAnnouncement === null
-    ? null
-    : 'campusdrive_announcement_' . $user_id . '_' . hash('sha256', $adminAnnouncement);
+        ? null
+        : 'campusdrive_announcement_' . $user_id . '_' . hash('sha256', $adminAnnouncement);
 
 $studentAnnouncement = $promotionRepository->getEnabledAnnouncement($promo_id);
 $studentAnnouncement_storage_key = $studentAnnouncement === null
-    ? null
-    : 'campusdrive_student_announcement_' . $user_id . '_' . hash('sha256', $studentAnnouncement);
+        ? null
+        : 'campusdrive_student_announcement_' . $user_id . '_' . hash('sha256', $studentAnnouncement);
 
 // Upload file handling
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
@@ -77,26 +79,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
     }
     $file = $_FILES['file_upload'];
     $folder_id = isset($_POST['folder_id']) && $_POST['folder_id'] !== '' && $_POST['folder_id'] !== 'null'
-        ? $_POST['folder_id']
-        : null;
+            ? $_POST['folder_id']
+            : null;
     $display_name = isset($_POST['file_name']) && trim($_POST['file_name']) !== ''
-        ? trim($_POST['file_name'])
-        : $file['name'];
+            ? trim($_POST['file_name'])
+            : $file['name'];
 
     if ($file['error'] === UPLOAD_ERR_OK) {
         $allowed_types = [
-            'application/pdf' => 'pdf',
-            'image/jpeg'      => 'jpg',
-            'image/png'       => 'png',
-            'image/gif'       => 'gif',
-            'video/mp4'       => 'mp4',
-            'video/webm'      => 'webm',
-            'application/msword' => 'doc',
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
-            'application/vnd.ms-excel' => 'xls',
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
-            'application/vnd.ms-powerpoint' => 'ppt',
-            'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
+                'application/pdf' => 'pdf',
+                'image/jpeg'      => 'jpg',
+                'image/png'       => 'png',
+                'image/gif'       => 'gif',
+                'video/mp4'       => 'mp4',
+                'video/webm'      => 'webm',
+                'application/msword' => 'doc',
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
+                'application/vnd.ms-excel' => 'xls',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
+                'application/vnd.ms-powerpoint' => 'ppt',
+                'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
         ];
 
         $finfo = finfo_open(FILEINFO_MIME_TYPE);
@@ -104,35 +106,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
 
         if (array_key_exists($mime_type, $allowed_types)) {
             try {
-                $scanner = ClamAvScanner::fromEnvironment();
-            } catch (RuntimeException $exception) {
-                error_log('Upload antivirus configuration failed: ' . $exception->getMessage());
-                $scanner = null;
-            }
-            if ($scanner === null) {
-                $result = 'scan_error';
-            } else {
-                $upload = new ScannedUpload($scanner, new UploadStorage());
-                $result = $upload->save(
-                    $file['tmp_name'],
-                    $allowed_types[$mime_type],
-                    fn (string $stored_name): bool => $fileRepository->createFileRecord(
-                        $user_id,
-                        $promo_id,
-                        $display_name,
-                        $stored_name,
-                        $mime_type,
-                        $folder_id
-                    )
+                // The scan is done later by the worker: the request only stores the file in quarantine.
+                $uploadService = new UploadService(
+                        DatabaseConnection::getConnection(),
+                        S3FileStorage::fromConstants(),
+                        new DatabaseJobQueue()
                 );
+                $uploadService->submit(
+                        $file['tmp_name'],
+                        $allowed_types[$mime_type],
+                        $mime_type,
+                        (string) $user_id,
+                        (string) $promo_id,
+                        $display_name,
+                        $folder_id
+                );
+                $result = 'queued';
+            } catch (InvalidArgumentException) {
+                $result = 'invalid_folder';
+            } catch (StorageException | PDOException $exception) {
+                error_log('Upload failed: ' . $exception::class);
+                $result = 'save_error';
             }
-            (new LogRepository())->logFileUpload($result === 'uploaded', (string) $user_id);
-            if ($result === 'uploaded') {
-                $message = t('file_uploaded');
-            } elseif ($result === 'flagged') {
-                $error = t('file_scan_flagged');
-            } elseif ($result === 'scan_error') {
-                $error = t('file_scan_error');
+            (new LogRepository())->logFileUpload($result === 'queued', (string) $user_id);
+            if ($result === 'queued') {
+                $message = t('file_upload_queued');
+            } elseif ($result === 'invalid_folder') {
+                $error = t('file_upload_error');
             } else {
                 $error = t('file_save_error');
             }
@@ -208,10 +208,18 @@ if (!$my_pending_files) {
                     <div class="accordion-body">
                         <ul class="list-group list-group-flush">
                             <?php foreach ($my_pending_files as $p_file): ?>
-                            <li class="list-group-item d-flex justify-content-between align-items-center">
-                                <small class="text-truncate"><?php echo htmlspecialchars($p_file['original_name']) ?></small>
-                                <span class="badge bg-secondary"><?php echo t('pending') ?></span>
-                            </li>
+                                <li class="list-group-item d-flex justify-content-between align-items-center">
+                                    <small class="text-truncate"><?php echo htmlspecialchars($p_file['original_name']) ?></small>
+                                    <?php
+                                    $processing = $p_file['processing_status'] ?? null;
+                                    $badgeClass = match ($processing) {
+                                        'infected', 'failed' => 'bg-danger',
+                                        'uploaded', 'scanning' => 'bg-info text-dark',
+                                        default => 'bg-secondary',
+                                    };
+                                    ?>
+                                    <span class="badge <?= $badgeClass ?>"><?= $processing !== null ? t('processing_' . $processing) : t('pending') ?></span>
+                                </li>
                             <?php endforeach; ?>
                         </ul>
                     </div>
@@ -287,13 +295,13 @@ if (!$my_pending_files) {
     const announcementStorageKey = <?= json_encode($announcement_storage_key, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const studentAnnouncementStorageKey = <?= json_encode($studentAnnouncement_storage_key, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const labels = <?= json_encode([
-        'back' => t('back'),
-        'view' => t('view'),
-        'emptyFolder' => t('empty_folder'),
-        'root' => t('root'),
-        'error' => t('generic_error'),
-        'noResults' => t('no_results'),
-        'searchResults' => t('search_results'),
+            'back' => t('back'),
+            'view' => t('view'),
+            'emptyFolder' => t('empty_folder'),
+            'root' => t('root'),
+            'error' => t('generic_error'),
+            'noResults' => t('no_results'),
+            'searchResults' => t('search_results'),
     ]) ?>;
 
     const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
