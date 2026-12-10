@@ -48,16 +48,49 @@ services:
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       BEHIND_CLOUDFLARE: ${BEHIND_CLOUDFLARE:-}
-      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
-      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
-      CLAMAV_TIMEOUT: ${CLAMAV_TIMEOUT:-45}
-      # Stockage S3 (SeaweedFS)
       S3_ENDPOINT: ${S3_ENDPOINT:-http://seaweed-s3:8333}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_BUCKET_FILES: ${S3_BUCKET_FILES:-campusdrive-files}
       S3_BUCKET_QUARANTINE: ${S3_BUCKET_QUARANTINE:-campusdrive-quarantine}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      S3_USE_PATH_STYLE: ${S3_USE_PATH_STYLE:-true}
+    restart: unless-stopped
+    networks:
+      - campusdrive_network
+      - storage_network
+
+  worker:
+    build: .
+    container_name: campusdrive_worker
+    command: ["php", "scripts/worker.php"]
+    volumes:
+      - ./app:/var/www/html
+    depends_on:
+      - mariadb
+      - seaweed-s3
+      - clamav
+    environment:
+      SKIP_COMPOSER_INSTALL: "1"
+      MYSQL_HOST: ${MYSQL_HOST:-mariadb}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}
+      MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      MAIL_HOST: ${MAIL_HOST:?Set MAIL_HOST in .env}
+      MAIL_USERNAME: ${MAIL_USERNAME:?Set MAIL_USERNAME in .env}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:?Set MAIL_PASSWORD in .env}
+      MAIL_FROM: ${MAIL_FROM:?Set MAIL_FROM in .env}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-CampusDrive}
+      APP_BASE_URL: ${APP_BASE_URL:-https://campusdrive.fr}
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+      CLAMAV_TIMEOUT: ${CLAMAV_TIMEOUT:-45}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://seaweed-s3:8333}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET_FILES: ${S3_BUCKET_FILES:-campusdrive-files}
+      S3_BUCKET_QUARANTINE: ${S3_BUCKET_QUARANTINE:-campusdrive-quarantine}
+      S3_ACCESS_KEY: ${S3_WORKER_ACCESS_KEY:?Set S3_WORKER_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_WORKER_SECRET_KEY:?Set S3_WORKER_SECRET_KEY in .env}
       S3_USE_PATH_STYLE: ${S3_USE_PATH_STYLE:-true}
     restart: unless-stopped
     networks:
@@ -122,17 +155,35 @@ services:
       - seaweed-master
       - seaweed-volume
 
-  # The S3 identity config is generated from .env at startup, so the keys live in one place.
+  # The S3 identities are generated from .env at startup, so the keys live in one place.
+  #   web    : writes to quarantine, reads clean files (the PHP container)
+  #   worker : reads and writes both buckets (scan, promotion, deletion)
+  #   admin  : only used by seaweed-init to create the buckets
   seaweed-s3:
     <<: *seaweed
     environment:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      S3_WORKER_ACCESS_KEY: ${S3_WORKER_ACCESS_KEY:?Set S3_WORKER_ACCESS_KEY in .env}
+      S3_WORKER_SECRET_KEY: ${S3_WORKER_SECRET_KEY:?Set S3_WORKER_SECRET_KEY in .env}
+      S3_ADMIN_ACCESS_KEY: ${S3_ADMIN_ACCESS_KEY:?Set S3_ADMIN_ACCESS_KEY in .env}
+      S3_ADMIN_SECRET_KEY: ${S3_ADMIN_SECRET_KEY:?Set S3_ADMIN_SECRET_KEY in .env}
+      S3_BUCKET_FILES: ${S3_BUCKET_FILES:-campusdrive-files}
+      S3_BUCKET_QUARANTINE: ${S3_BUCKET_QUARANTINE:-campusdrive-quarantine}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        printf '{"identities":[{"name":"campusdrive","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}\n' \
-          "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" > /tmp/s3.json
+        cat > /tmp/s3.json <<EOF
+        {"identities":[
+          {"name":"web","credentials":[{"accessKey":"$$S3_ACCESS_KEY","secretKey":"$$S3_SECRET_KEY"}],
+           "actions":["Write:$$S3_BUCKET_QUARANTINE","Read:$$S3_BUCKET_FILES"]},
+          {"name":"worker","credentials":[{"accessKey":"$$S3_WORKER_ACCESS_KEY","secretKey":"$$S3_WORKER_SECRET_KEY"}],
+           "actions":["Read:$$S3_BUCKET_QUARANTINE","Write:$$S3_BUCKET_QUARANTINE","List:$$S3_BUCKET_QUARANTINE",
+                      "Read:$$S3_BUCKET_FILES","Write:$$S3_BUCKET_FILES","List:$$S3_BUCKET_FILES"]},
+          {"name":"admin","credentials":[{"accessKey":"$$S3_ADMIN_ACCESS_KEY","secretKey":"$$S3_ADMIN_SECRET_KEY"}],
+           "actions":["Admin","Read","Write","List","Tagging"]}
+        ]}
+        EOF
         exec weed s3 -filer=seaweed-filer:8888 -ip.bind=0.0.0.0 -port=8333 -config=/tmp/s3.json
     depends_on:
       - seaweed-filer
@@ -142,8 +193,8 @@ services:
     image: amazon/aws-cli:latest
     restart: "no"
     environment:
-      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
-      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      AWS_ACCESS_KEY_ID: ${S3_ADMIN_ACCESS_KEY:?Set S3_ADMIN_ACCESS_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_ADMIN_SECRET_KEY:?Set S3_ADMIN_SECRET_KEY in .env}
       AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
       S3_BUCKET_FILES: ${S3_BUCKET_FILES:-campusdrive-files}
       S3_BUCKET_QUARANTINE: ${S3_BUCKET_QUARANTINE:-campusdrive-quarantine}
