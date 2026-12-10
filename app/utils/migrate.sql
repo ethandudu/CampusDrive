@@ -29,7 +29,7 @@ BEGIN
         SET current_version_number = CAST(current_version AS DECIMAL(10, 2));
     END IF;
 
-    IF current_version_number > 2 THEN
+    IF current_version_number > 3 THEN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'Database version is newer than this migration script.';
     END IF;
@@ -92,7 +92,35 @@ BEGIN
         UPDATE settings
         SET value = '2'
         WHERE setting_key = 'db_version';
+        SET current_version_number = 2;
     END IF;
+
+    IF current_version_number < 3 THEN
+        ALTER TABLE files
+            ADD COLUMN IF NOT EXISTS storage_backend   ENUM('local','s3') NOT NULL DEFAULT 'local',
+            ADD COLUMN IF NOT EXISTS processing_status ENUM('uploaded','scanning','clean','infected','failed') NOT NULL DEFAULT 'clean',
+            ADD COLUMN IF NOT EXISTS size_bytes        BIGINT UNSIGNED NULL,
+            ADD COLUMN IF NOT EXISTS sha256            CHAR(64) NULL,
+            ADD COLUMN IF NOT EXISTS processed_at      TIMESTAMP NULL;
+        CREATE TABLE IF NOT EXISTS jobs (
+            id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+            type         VARCHAR(32) NOT NULL,
+            file_id      UUID NULL,
+            payload      JSON NULL,
+            status       ENUM('queued','running','done','failed') NOT NULL DEFAULT 'queued',
+            attempts     TINYINT UNSIGNED NOT NULL DEFAULT 0,
+            run_after    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            locked_until TIMESTAMP NULL,
+            last_error   VARCHAR(500) NULL,
+            created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            KEY idx_queue (status, run_after)
+        );
+        UPDATE settings
+        SET value = '3'
+        WHERE setting_key = 'db_version';
+        SET current_version_number = 3;
+    end if;
 END//
 
 DELIMITER ;
