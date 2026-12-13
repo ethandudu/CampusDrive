@@ -98,14 +98,19 @@ final class UploadStorageTest extends TestCase
         $this->assertNull($storage->find('b.pdf'));
     }
 
-    public function testPagesUseTheUploadStorageInsteadOfTheWebRootDirectory(): void
+    public function testPagesUseTheStorageClassesInsteadOfTheWebRootDirectory(): void
     {
         $root = dirname(__DIR__, 2);
 
-        foreach (['student.php', 'view.php', 'src/Infrastructure/Database/FileRepository.php'] as $file) {
+        $expectedClasses = [
+            'student.php' => 'UploadService',
+            'view.php' => 'S3FileStorage',
+            'src/Infrastructure/Database/FileRepository.php' => 'StoredFileRemover',
+        ];
+        foreach ($expectedClasses as $file => $class) {
             $contents = (string) file_get_contents($root . '/' . $file);
 
-            $this->assertStringContainsString('UploadStorage', $contents, $file);
+            $this->assertStringContainsString($class, $contents, $file);
             $this->assertDoesNotMatchRegularExpression('/[\'"]\/?uploads\/?[\'"]/', $contents, $file);
             $this->assertStringNotContainsString("__DIR__ . '/uploads", $contents, $file);
         }

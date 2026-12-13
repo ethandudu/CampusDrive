@@ -64,6 +64,11 @@ jobs:
       MAIL_FROM_NAME: CampusDrive Test
       APP_BASE_URL: http://localhost
       UNIVERSITY_EMAIL_DOMAINS: example.com
+      # Dummy values: unit tests use an in-memory storage, no S3 server is contacted.
+      S3_ACCESS_KEY: ci
+      S3_SECRET_KEY: ci
+      S3_BUCKET_FILES: ci-files
+      S3_BUCKET_QUARANTINE: ci-quarantine
 
     steps:
       - name: Checkout

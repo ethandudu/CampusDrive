@@ -2,6 +2,9 @@
 
 namespace CampusDrive\Infrastructure\Database;
 
+use CampusDrive\Infrastructure\Queue\DatabaseJobQueue;
+use CampusDrive\Infrastructure\Queue\JobQueue;
+use CampusDrive\Infrastructure\Storage\StoredFileRemover;
 use CampusDrive\Infrastructure\Storage\UploadStorage;
 use InvalidArgumentException;
 use RuntimeException;
@@ -114,7 +117,7 @@ final class PromotionRepository extends DatabaseRepository
         }
     }
 
-    public function deleteForAdmin(string $promotionId, ?UploadStorage $storage = null): void
+    public function deleteForAdmin(string $promotionId, ?UploadStorage $legacyStorage = null, ?JobQueue $queue = null): void
     {
         $connection = $this->connection();
         $connection->beginTransaction();
@@ -124,15 +127,21 @@ final class PromotionRepository extends DatabaseRepository
             if ($stmt->fetchColumn() === false) {
                 throw new InvalidArgumentException('admin_record_missing');
             }
-            $stmt = $connection->prepare('SELECT file_path FROM files WHERE promotion_id = ? FOR UPDATE');
+            $stmt = $connection->prepare('SELECT promotion_id, file_path, storage_backend FROM files WHERE promotion_id = ? FOR UPDATE');
             $stmt->execute([$promotionId]);
-            $storage ??= new UploadStorage();
-            $paths = $stmt->fetchAll(\PDO::FETCH_COLUMN);
-            if ($paths && (!is_dir($storage->directory()) || !is_readable($storage->directory()))) {
+            $files = $stmt->fetchAll();
+
+            // Legacy files still on disk (transition period) need the upload directory.
+            $legacyStorage ??= new UploadStorage();
+            $hasLocal = array_filter($files, static fn (array $f): bool => $f['storage_backend'] === 'local') !== [];
+            if ($hasLocal && (!is_dir($legacyStorage->directory()) || !is_readable($legacyStorage->directory()))) {
                 throw new RuntimeException('Upload directory is unavailable.');
             }
-            foreach ($paths as $path) {
-                $storage->delete((string) $path);
+
+            // S3 files: delete_object jobs are queued in this transaction, so they exist if and only if the rows are gone.
+            $remover = new StoredFileRemover($queue ?? new DatabaseJobQueue($connection), $legacyStorage);
+            foreach ($files as $file) {
+                $remover->remove($file);
             }
             $stmt = $connection->prepare('DELETE FROM promotions WHERE id = ?');
             $stmt->execute([$promotionId]);

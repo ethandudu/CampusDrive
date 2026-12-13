@@ -63,6 +63,11 @@ CREATE TABLE files (
     folder_id UUID DEFAULT NULL,
     status ENUM('pending', 'approved') DEFAULT 'pending',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    storage_backend ENUM('local', 's3') NOT NULL DEFAULT 'local',
+    processing_status ENUM('uploaded', 'scanning', 'clean', 'infected', 'failed') NOT NULL DEFAULT 'clean',
+    size_bytes BIGINT UNSIGNED NULL,
+    sha256 CHAR(64) NULL,
+    processed_at TIMESTAMP NULL,
     CONSTRAINT fk_files_folder FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE SET NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
     FOREIGN KEY (promotion_id) REFERENCES promotions(id) ON DELETE CASCADE
@@ -79,13 +84,28 @@ CREATE TABLE logs (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 );
 
+CREATE TABLE jobs (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    type VARCHAR(32) NOT NULL,
+    file_id UUID NULL,
+    payload JSON NULL,
+    status ENUM('queued', 'running', 'done', 'failed') NOT NULL DEFAULT 'queued',
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    run_after TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    locked_until TIMESTAMP NULL,
+    last_error VARCHAR(500) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    KEY idx_queue (status, run_after)
+);
+
 CREATE TABLE settings (
     setting_key VARCHAR(255) UNIQUE NOT NULL PRIMARY KEY ,
     value TEXT NOT NULL
 );
 
 INSERT INTO settings (setting_key, value)
-VALUES ('db_version', '2'), ('announcement_text', 'Bienvenue sur CampusDrive !'), ('announcement_enabled', 'false');
+VALUES ('db_version', '3'), ('announcement_text', 'Bienvenue sur CampusDrive !'), ('announcement_enabled', 'false');
 
 INSERT INTO users (email, password, role)
 VALUES ('admin@campusdrive.fr', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'admin');
