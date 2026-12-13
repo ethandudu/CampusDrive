@@ -7,9 +7,15 @@
  *
  *   set -a; . ./.env; set +a
  *   docker compose exec -e S3_ACCESS_KEY="$S3_WORKER_ACCESS_KEY" -e S3_SECRET_KEY="$S3_WORKER_SECRET_KEY" \
- *       php php scripts/migrate-to-s3.php [--dry-run] [--limit=N]
+ *       php php scripts/migrate-to-s3.php [--dry-run] [--fix-names] [--limit=N]
  *
  * --dry-run only reads from S3, so it does not prove the credentials can write.
+ *
+ * Every stored name is checked first: a name that cannot be an object key (special characters, old
+ * naming scheme...) is reported and its file is left on local storage. The other files are migrated.
+ *
+ * --fix-names gives those files a valid name first, on disk and in files.file_path, then migrates them.
+ * The name shown to users (original_name) does not change. With --dry-run nothing is renamed.
  *
  * Safe to run again: rows already on S3 are skipped and an object that already exists with the right
  * size is not uploaded twice. Local files are NOT deleted: remove them yourself once the migration
@@ -31,8 +37,9 @@ if (PHP_SAPI !== 'cli') {
 
 require_once __DIR__ . '/../utils/db.php';
 
-$options = getopt('', ['dry-run', 'limit::']);
+$options = getopt('', ['dry-run', 'fix-names', 'limit::']);
 $dryRun = isset($options['dry-run']);
+$fixNames = isset($options['fix-names']);
 $limit = isset($options['limit']) ? max(1, (int) $options['limit']) : PHP_INT_MAX;
 
 $db = DatabaseConnection::getConnection();
@@ -44,7 +51,92 @@ $rows = $db->query(
 )->fetchAll();
 printf("%d file(s) to migrate%s.\n", count($rows), $dryRun ? ' (dry run)' : '');
 
-$stats = ['migrated' => 0, 'already_uploaded' => 0, 'missing_on_disk' => 0, 'failed' => 0];
+$stats = ['migrated' => 0, 'already_uploaded' => 0, 'renamed' => 0, 'invalid_name' => 0, 'missing_on_disk' => 0, 'failed' => 0];
+
+$rename = $db->prepare(
+    "UPDATE files SET file_path = ? WHERE id = ? AND file_path = ? AND storage_backend = 'local'"
+);
+
+/**
+ * Renames one local file on disk and in the database. The new name is derived from the file id, so a run
+ * interrupted between the two steps is completed by the next one.
+ *
+ * @throws RuntimeException when the file could not be renamed; disk and database are then unchanged
+ */
+$fixName = static function (string $id, string $oldName, string $newName) use ($local, $rename, $dryRun): void {
+    $oldPath = $local->find($oldName);
+    $newPath = $local->pathFor($newName);
+    $newExists = is_file($newPath);
+    if ($oldPath === null && !$newExists) {
+        throw new RuntimeException('not renamed: missing on disk');
+    }
+    if ($oldPath !== null && $newExists && hash_file('sha256', $oldPath) !== hash_file('sha256', $newPath)) {
+        throw new RuntimeException('not renamed: the new name is already used by another file');
+    }
+    if ($dryRun) {
+        return;
+    }
+    if ($oldPath !== null && !rename($oldPath, $newPath)) {
+        throw new RuntimeException('not renamed: the file could not be renamed on disk');
+    }
+
+    try {
+        $rename->execute([$newName, $id, $oldName]);
+        if ($rename->rowCount() !== 1) {
+            throw new RuntimeException('the row changed during the migration');
+        }
+    } catch (PDOException | RuntimeException $e) {
+        if ($oldPath !== null && !rename($newPath, $oldPath)) {
+            throw new RuntimeException('database not updated and the file kept its new name, run --fix-names again', 0, $e);
+        }
+        throw new RuntimeException('not renamed: database update failed', 0, $e);
+    }
+};
+
+// Check all the names before any transfer (--limit does not apply), so one dry run lists every problem.
+$keys = [];
+foreach ($rows as $index => $row) {
+    $id = (string) $row['id'];
+    $name = (string) $row['file_path'];
+    try {
+        $keys[$id] = ObjectKey::forFile((string) $row['promotion_id'], $name);
+        continue;
+    } catch (InvalidArgumentException $e) {
+        $reason = preg_match('/\A[A-Za-z0-9._-]+\z/D', $name) === 1
+            ? $e->getMessage()
+            : 'Empty name or special characters (space, accent, slash...).';
+    }
+
+    if ($fixNames) {
+        try {
+            $newName = 'file_' . md5($id) . '.' . strtolower(pathinfo($name, PATHINFO_EXTENSION));
+            $key = ObjectKey::forFile((string) $row['promotion_id'], $newName);
+            $fixName($id, $name, $newName);
+            $keys[$id] = $key;
+            if (!$dryRun || $local->find($name) === null) { // null: already renamed on disk by an interrupted run
+                $rows[$index]['file_path'] = $newName;
+            }
+            $stats['renamed']++;
+            printf("%s: file %s -> %s\n", $dryRun ? 'Would rename' : 'Renamed', $id, $newName);
+            continue;
+        } catch (InvalidArgumentException) {
+            $reason .= ' Not renamed: invalid extension or promotion id';
+        } catch (RuntimeException $e) {
+            $reason .= ' ' . ucfirst($e->getMessage());
+        }
+    }
+    $stats['invalid_name']++;
+    fprintf(STDERR, "Invalid object name: file %s (%s)\n", $id, $reason);
+}
+if ($stats['invalid_name'] > 0) {
+    fprintf(
+        STDERR,
+        "%d file(s) cannot be stored on S3 under their current name and will be skipped%s.\n",
+        $stats['invalid_name'],
+        $fixNames ? '' : ' (--fix-names can rename them)'
+    );
+}
+
 $update = $db->prepare(
     "UPDATE files SET storage_backend = 's3', size_bytes = ?, sha256 = ? WHERE id = ? AND storage_backend = 'local'"
 );
@@ -52,6 +144,11 @@ $update = $db->prepare(
 foreach ($rows as $row) {
     if ($stats['migrated'] + $stats['already_uploaded'] >= $limit) {
         break;
+    }
+
+    $key = $keys[$row['id']] ?? null;
+    if ($key === null) {
+        continue; // invalid name, already reported
     }
 
     $path = $local->find((string) $row['file_path']);
@@ -62,7 +159,6 @@ foreach ($rows as $row) {
     }
 
     try {
-        $key = ObjectKey::forFile((string) $row['promotion_id'], (string) $row['file_path']);
         $size = filesize($path);
         $sha256 = hash_file('sha256', $path);
 
@@ -83,7 +179,7 @@ foreach ($rows as $row) {
         if (!$dryRun) {
             $update->execute([$size, $sha256, $row['id']]);
         }
-    } catch (StorageException | InvalidArgumentException $e) {
+    } catch (StorageException $e) {
         $stats['failed']++;
         $aws = $e->getPrevious();
         $detail = $aws instanceof AwsException
@@ -103,4 +199,4 @@ foreach ($stats as $name => $count) {
 }
 $remaining = (int) $db->query("SELECT COUNT(*) FROM files WHERE storage_backend = 'local'")->fetchColumn();
 printf("Still on local storage: %d\n", $remaining);
-exit($stats['failed'] > 0 || $stats['missing_on_disk'] > 0 ? 1 : 0);
+exit($stats['failed'] > 0 || $stats['missing_on_disk'] > 0 || $stats['invalid_name'] > 0 ? 1 : 0);
