@@ -2,13 +2,21 @@
 /**
  * Moves the files stored on disk (files.storage_backend = 'local') to S3.
  *
- *   docker compose exec php php scripts/migrate-to-s3.php [--dry-run] [--limit=N]
+ * Run it in the php container (it has the upload volume) with the WORKER S3 credentials: the web
+ * identity can only read the files bucket, so every upload would be refused with AccessDenied.
+ *
+ *   set -a; . ./.env; set +a
+ *   docker compose exec -e S3_ACCESS_KEY="$S3_WORKER_ACCESS_KEY" -e S3_SECRET_KEY="$S3_WORKER_SECRET_KEY" \
+ *       php php scripts/migrate-to-s3.php [--dry-run] [--limit=N]
+ *
+ * --dry-run only reads from S3, so it does not prove the credentials can write.
  *
  * Safe to run again: rows already on S3 are skipped and an object that already exists with the right
  * size is not uploaded twice. Local files are NOT deleted: remove them yourself once the migration
  * is verified (the upload volume is the rollback copy).
  */
 
+use Aws\Exception\AwsException;
 use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Storage\ObjectKey;
 use CampusDrive\Infrastructure\Storage\S3FileStorage;
@@ -77,7 +85,16 @@ foreach ($rows as $row) {
         }
     } catch (StorageException | InvalidArgumentException $e) {
         $stats['failed']++;
-        fprintf(STDERR, "Failed: file %s (%s)\n", $row['id'], $e::class);
+        $aws = $e->getPrevious();
+        $detail = $aws instanceof AwsException
+            ? sprintf('%s, HTTP %s %s', $e::class, $aws->getStatusCode() ?? '?', $aws->getAwsErrorCode() ?? '')
+            : $e::class . ': ' . $e->getMessage();
+        fprintf(STDERR, "Failed: file %s (%s)\n", $row['id'], trim($detail));
+
+        if ($aws instanceof AwsException && in_array($aws->getAwsErrorCode(), ['AccessDenied', 'InvalidAccessKeyId', 'SignatureDoesNotMatch'], true)) {
+            fwrite(STDERR, "Credentials are refused: run with the worker S3 keys (see the comment at the top). Stopping.\n");
+            break;
+        }
     }
 }
 
