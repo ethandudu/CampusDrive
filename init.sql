@@ -2,7 +2,7 @@ CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT (UUID()),
     email VARCHAR(255) UNIQUE NOT NULL,
     password VARCHAR(255) NOT NULL,
-    role ENUM('admin', 'ambassador', 'student') NOT NULL DEFAULT 'student',
+    role ENUM('admin', 'student') NOT NULL DEFAULT 'student',
     language VARCHAR(5) NOT NULL DEFAULT 'fr',
     promotion_id UUID DEFAULT NULL,
     activation_token VARCHAR(64) UNIQUE DEFAULT NULL,
@@ -19,15 +19,50 @@ CREATE TABLE password_reset_tokens (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+CREATE TABLE universities (
+    id UUID PRIMARY KEY DEFAULT (UUID()),
+    name VARCHAR(255) NOT NULL,
+    domains TEXT NOT NULL
+);
+
 CREATE TABLE promotions (
     id UUID PRIMARY KEY DEFAULT (UUID()),
     name VARCHAR(255) NOT NULL,
     status ENUM('pending', 'active') DEFAULT 'pending',
+    university_id UUID NOT NULL,
+    description VARCHAR(500) DEFAULT NULL,
+    visibility ENUM('hidden', 'visible') NOT NULL DEFAULT 'hidden',
+    join_policy ENUM('open', 'invite', 'request') NOT NULL DEFAULT 'invite',
     announcement_text TEXT DEFAULT NULL,
     announcement_enabled BOOLEAN DEFAULT FALSE,
     created_by UUID DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+    FOREIGN KEY (university_id) REFERENCES universities(id) ON DELETE CASCADE
+);
+
+CREATE TABLE promotion_members (
+    promotion_id UUID NOT NULL,
+    user_id UUID NOT NULL,
+    role ENUM('member', 'ambassador') NOT NULL DEFAULT 'member',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (promotion_id, user_id),
+    KEY (user_id),
+    FOREIGN KEY (promotion_id) REFERENCES promotions(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE join_requests (
+    id UUID PRIMARY KEY DEFAULT (UUID()),
+    promotion_id UUID NOT NULL,
+    user_id UUID NOT NULL,
+    status ENUM('pending', 'approved', 'rejected') DEFAULT 'pending',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    decided_at TIMESTAMP DEFAULT NULL,
+    decided_by UUID DEFAULT NULL,
+    UNIQUE (promotion_id, user_id),
+    FOREIGN KEY (promotion_id) REFERENCES promotions(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
 ALTER TABLE users

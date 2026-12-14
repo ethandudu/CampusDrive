@@ -11,6 +11,7 @@ CREATE PROCEDURE campusdrive_migrate()
 BEGIN
     DECLARE current_version TEXT DEFAULT NULL;
     DECLARE current_version_number DECIMAL(10, 2);
+    DECLARE default_university_id UUID DEFAULT NULL;
 
     SELECT value
     INTO current_version
@@ -116,11 +117,83 @@ BEGIN
             updated_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             KEY idx_queue (status, run_after)
         );
+
+        CREATE TABLE IF NOT EXISTS universities (
+            id      UUID PRIMARY KEY DEFAULT (UUID()),
+            name    VARCHAR(255) NOT NULL,
+            domains TEXT NOT NULL
+        );
+        ALTER TABLE promotions
+            ADD COLUMN IF NOT EXISTS university_id UUID DEFAULT NULL AFTER status,
+            ADD COLUMN IF NOT EXISTS description   VARCHAR(500) DEFAULT NULL AFTER university_id,
+            ADD COLUMN IF NOT EXISTS visibility    ENUM('hidden', 'visible') NOT NULL DEFAULT 'hidden' AFTER description,
+            ADD COLUMN IF NOT EXISTS join_policy   ENUM('open', 'invite', 'request') NOT NULL DEFAULT 'invite' AFTER visibility;
+
+        -- Every promotion needs a university: attach the existing ones to a placeholder.
+        -- Its name and domains must be filled in after the migration.
+        IF EXISTS (SELECT 1 FROM promotions WHERE university_id IS NULL) THEN
+            SET default_university_id = (SELECT id FROM universities WHERE name = 'Default university' LIMIT 1);
+            IF default_university_id IS NULL THEN
+                SET default_university_id = UUID();
+                INSERT INTO universities (id, name, domains)
+                VALUES (default_university_id, 'Default university', '');
+            END IF;
+            UPDATE promotions
+            SET university_id = default_university_id
+            WHERE university_id IS NULL;
+        END IF;
+        ALTER TABLE promotions
+            MODIFY COLUMN university_id UUID NOT NULL;
+        IF NOT EXISTS (
+            SELECT 1
+            FROM information_schema.REFERENTIAL_CONSTRAINTS
+            WHERE CONSTRAINT_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'promotions'
+              AND REFERENCED_TABLE_NAME = 'universities'
+        ) THEN
+            ALTER TABLE promotions
+                ADD CONSTRAINT promotions_university_fk FOREIGN KEY (university_id) REFERENCES universities(id) ON DELETE CASCADE;
+        END IF;
+
+        CREATE TABLE IF NOT EXISTS promotion_members (
+            promotion_id UUID NOT NULL,
+            user_id      UUID NOT NULL,
+            role         ENUM('member', 'ambassador') NOT NULL DEFAULT 'member',
+            created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (promotion_id, user_id),
+            KEY (user_id),
+            FOREIGN KEY (promotion_id) REFERENCES promotions(id) ON DELETE CASCADE,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS join_requests (
+            id           UUID PRIMARY KEY DEFAULT (UUID()),
+            promotion_id UUID NOT NULL,
+            user_id      UUID NOT NULL,
+            status       ENUM('pending', 'approved', 'rejected') DEFAULT 'pending',
+            created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            decided_at   TIMESTAMP NULL DEFAULT NULL,
+            decided_by   UUID DEFAULT NULL,
+            UNIQUE (promotion_id, user_id),
+            FOREIGN KEY (promotion_id) REFERENCES promotions(id) ON DELETE CASCADE,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        -- The ambassador role moves from users to promotion_members: copy it before removing it.
+        INSERT IGNORE INTO promotion_members (promotion_id, user_id, role)
+        SELECT promotion_id, id, IF(role = 'ambassador', 'ambassador', 'member')
+        FROM users
+        WHERE promotion_id IS NOT NULL;
+        UPDATE users
+        SET role = 'student'
+        WHERE role = 'ambassador';
+        ALTER TABLE users
+            MODIFY COLUMN role ENUM('admin', 'student') NOT NULL DEFAULT 'student';
+
         UPDATE settings
         SET value = '3'
         WHERE setting_key = 'db_version';
         SET current_version_number = 3;
-    end if;
+    END IF;
 END//
 
 DELIMITER ;
