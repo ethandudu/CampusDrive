@@ -38,7 +38,7 @@ $error = '';
 
 // Only known message keys are translated: the translations may contain trusted HTML,
 // so arbitrary user input must never reach t().
-$allowedErrorKeys = ['invalid_email_domain', 'email_already_invited', 'file_access_denied', 'folder_creation_failed'];
+$allowedErrorKeys = ['invalid_email_domain', 'invite_other_university', 'email_already_invited', 'file_access_denied', 'folder_creation_failed'];
 $allowedSuccessKeys = ['invitation_deleted', 'file_renamed', 'invitation_sent'];
 
 if (isset($_GET['error']) && is_string($_GET['error']) && in_array($_GET['error'], $allowedErrorKeys, true)) {
@@ -84,9 +84,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // Handle invitation generation
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['invite_email'])) {
     $_POST['invite_email'] = strtolower(trim($_POST['invite_email']));
-    // Only the email domains listed by a university (admin_universities.php) can be invited.
-    if ((new UniversityRepository())->findByEmail($_POST['invite_email']) === null) {
+    // Only the students of the promotion's university can be invited: their email domain must be listed
+    // by that university (admin_universities.php).
+    $inviteeUniversity = (new UniversityRepository())->findByEmail($_POST['invite_email']);
+    if ($inviteeUniversity === null) {
         header('Location: ambassador.php?error=invalid_email_domain');
+        exit;
+    }
+    $invitingPromotion = $promotionRepository->getPromotionDetails($_SESSION['promotion_id']);
+    if ($invitingPromotion === null || $inviteeUniversity['id'] !== $invitingPromotion['university_id']) {
+        header('Location: ambassador.php?error=invite_other_university');
         exit;
     }
 
