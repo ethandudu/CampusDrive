@@ -1,0 +1,212 @@
+<?php
+
+namespace CampusDrive\Infrastructure\Database;
+
+use InvalidArgumentException;
+
+/**
+ * Who belongs to which promotion, and with which role (promotion_members).
+ *
+ * A user can belong to several promotions, as a member or as an ambassador of each. A promotion keeps at
+ * least one ambassador: the last one can neither leave it nor lose the role.
+ */
+final class MembershipRepository extends DatabaseRepository
+{
+    public const ROLE_MEMBER = 'member';
+    public const ROLE_AMBASSADOR = 'ambassador';
+    private const ROLES = [self::ROLE_MEMBER, self::ROLE_AMBASSADOR];
+
+    /**
+     * @return 'member'|'ambassador'|null null if the user does not belong to the promotion
+     */
+    public function getRole(string $promotionId, string $userId): ?string
+    {
+        $stmt = $this->connection()->prepare('SELECT role FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
+        $stmt->execute([$promotionId, $userId]);
+        $role = $stmt->fetchColumn();
+        return is_string($role) ? $role : null;
+    }
+
+    public function isMember(string $promotionId, string $userId): bool
+    {
+        return $this->getRole($promotionId, $userId) !== null;
+    }
+
+    public function isAmbassador(string $promotionId, string $userId): bool
+    {
+        return $this->getRole($promotionId, $userId) === self::ROLE_AMBASSADOR;
+    }
+
+    /**
+     * Promotions of a user, by name.
+     *
+     * @return list<array{id: string, name: string, status: string, university_id: string, role: string, joined_at: string}>
+     */
+    public function listForUser(string $userId): array
+    {
+        $stmt = $this->connection()->prepare(
+            'SELECT p.id, p.name, p.status, p.university_id, m.role, m.created_at AS joined_at
+             FROM promotion_members m
+             JOIN promotions p ON p.id = m.promotion_id
+             WHERE m.user_id = ?
+             ORDER BY p.name, p.id'
+        );
+        $stmt->execute([$userId]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * Members of a promotion, ambassadors first, then by email.
+     *
+     * @return list<array{id: string, email: string, activation_token: ?string, role: string, joined_at: string}>
+     */
+    public function listMembers(string $promotionId): array
+    {
+        $stmt = $this->connection()->prepare(
+            "SELECT u.id, u.email, u.activation_token, m.role, m.created_at AS joined_at
+             FROM promotion_members m
+             JOIN users u ON u.id = m.user_id
+             WHERE m.promotion_id = ?
+             ORDER BY m.role = 'ambassador' DESC, u.email"
+        );
+        $stmt->execute([$promotionId]);
+        return $stmt->fetchAll();
+    }
+
+    public function countAmbassadors(string $promotionId): int
+    {
+        $stmt = $this->connection()->prepare("SELECT COUNT(*) FROM promotion_members WHERE promotion_id = ? AND role = 'ambassador'");
+        $stmt->execute([$promotionId]);
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * Promotions in which the user is the only ambassador: they cannot leave them, nor delete their account,
+     * until another ambassador is named.
+     *
+     * @return list<string> promotion ids
+     */
+    public function promotionsWhereLastAmbassador(string $userId): array
+    {
+        $stmt = $this->connection()->prepare(
+            "SELECT m.promotion_id
+             FROM promotion_members m
+             WHERE m.user_id = ? AND m.role = 'ambassador'
+               AND NOT EXISTS (
+                   SELECT 1 FROM promotion_members o
+                   WHERE o.promotion_id = m.promotion_id AND o.role = 'ambassador' AND o.user_id <> m.user_id
+               )"
+        );
+        $stmt->execute([$userId]);
+        return array_map('strval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
+     * Adds a user to a promotion. A user who already belongs to it keeps their role.
+     *
+     * @return bool true if the user was added, false if they already belonged to the promotion
+     * @throws InvalidArgumentException 'invalid_membership_role'
+     */
+    public function addMember(string $promotionId, string $userId, string $role = self::ROLE_MEMBER): bool
+    {
+        self::assertRole($role);
+        $stmt = $this->connection()->prepare('INSERT IGNORE INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, ?)');
+        $stmt->execute([$promotionId, $userId, $role]);
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * Changes the role of a member.
+     *
+     * @throws InvalidArgumentException 'invalid_membership_role', 'membership_missing' or 'last_ambassador'
+     */
+    public function setRole(string $promotionId, string $userId, string $role): void
+    {
+        self::assertRole($role);
+        $this->inTransaction(function () use ($promotionId, $userId, $role): void {
+            $current = $this->lockMembership($promotionId, $userId);
+            if ($current === $role) {
+                return;
+            }
+            if ($current === self::ROLE_AMBASSADOR) {
+                $this->assertNotLastAmbassador($promotionId, $userId);
+            }
+            $stmt = $this->connection()->prepare('UPDATE promotion_members SET role = ? WHERE promotion_id = ? AND user_id = ?');
+            $stmt->execute([$role, $promotionId, $userId]);
+        });
+    }
+
+    /**
+     * Removes a user from a promotion.
+     *
+     * @throws InvalidArgumentException 'membership_missing' or 'last_ambassador'
+     */
+    public function removeMember(string $promotionId, string $userId): void
+    {
+        $this->inTransaction(function () use ($promotionId, $userId): void {
+            if ($this->lockMembership($promotionId, $userId) === self::ROLE_AMBASSADOR) {
+                $this->assertNotLastAmbassador($promotionId, $userId);
+            }
+            $stmt = $this->connection()->prepare('DELETE FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
+            $stmt->execute([$promotionId, $userId]);
+        });
+    }
+
+    /**
+     * Locks the ambassador rows of the promotion, so that two ambassadors cannot both step down at once,
+     * and returns the user's role.
+     *
+     * @throws InvalidArgumentException 'membership_missing'
+     */
+    private function lockMembership(string $promotionId, string $userId): string
+    {
+        $stmt = $this->connection()->prepare(
+            "SELECT user_id, role FROM promotion_members WHERE promotion_id = ? AND (role = 'ambassador' OR user_id = ?) FOR UPDATE"
+        );
+        $stmt->execute([$promotionId, $userId]);
+        foreach ($stmt->fetchAll() as $row) {
+            if ((string) $row['user_id'] === $userId) {
+                return (string) $row['role'];
+            }
+        }
+        throw new InvalidArgumentException('membership_missing');
+    }
+
+    /**
+     * @throws InvalidArgumentException 'last_ambassador'
+     */
+    private function assertNotLastAmbassador(string $promotionId, string $userId): void
+    {
+        $stmt = $this->connection()->prepare(
+            "SELECT COUNT(*) FROM promotion_members WHERE promotion_id = ? AND role = 'ambassador' AND user_id <> ?"
+        );
+        $stmt->execute([$promotionId, $userId]);
+        if ((int) $stmt->fetchColumn() === 0) {
+            throw new InvalidArgumentException('last_ambassador');
+        }
+    }
+
+    private function inTransaction(callable $action): void
+    {
+        $connection = $this->connection();
+        if ($connection->inTransaction()) {
+            $action();
+            return;
+        }
+        $connection->beginTransaction();
+        try {
+            $action();
+            $connection->commit();
+        } catch (\Throwable $e) {
+            $connection->rollBack();
+            throw $e;
+        }
+    }
+
+    private static function assertRole(string $role): void
+    {
+        if (!in_array($role, self::ROLES, true)) {
+            throw new InvalidArgumentException('invalid_membership_role');
+        }
+    }
+}
