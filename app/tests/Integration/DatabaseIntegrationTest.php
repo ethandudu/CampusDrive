@@ -8,6 +8,7 @@ use CampusDrive\Infrastructure\Database\FileRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Session\SessionPolicy;
+use Tests\Support\TestUniversity;
 
 /**
  * These tests exercise the database repositories against a real MySQL/MariaDB
@@ -38,6 +39,7 @@ final class DatabaseIntegrationTest extends TestCase
         $this->users = new UserRepository($pdo);
         $this->promotions = new PromotionRepository($pdo);
         $this->files = new FileRepository($pdo);
+        TestUniversity::forDomain($pdo);
     }
 
     public function testCreateAndLoginUser(): void
@@ -129,6 +131,34 @@ final class DatabaseIntegrationTest extends TestCase
 
         $this->assertTrue($this->promotions->updateAnnouncement($promotionId, 'Important update', true));
         $this->assertSame('Important update', $this->promotions->getEnabledAnnouncement($promotionId));
+    }
+
+    public function testPromotionBelongsToTheUniversityOfItsCreator(): void
+    {
+        $email = 'creator_' . bin2hex(random_bytes(4)) . '@example.com';
+        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'student');
+        $_SESSION['user_id'] = $this->users->loginUser($email, 'Secret123!')[0]['id'];
+
+        $promotionId = $this->promotions->createPromotion('University Test Promotion');
+        try {
+            $details = $this->promotions->getPromotionDetails($promotionId);
+            $this->assertSame(TestUniversity::forDomain(DatabaseConnection::getConnection()), $details['university_id']);
+            $this->assertSame('hidden', $details['visibility']);
+            $this->assertSame('invite', $details['join_policy']);
+        } finally {
+            $this->promotions->deletePendingPromotion($promotionId);
+        }
+    }
+
+    public function testPromotionCreationIsRefusedOutsideAKnownUniversity(): void
+    {
+        $email = 'outsider_' . bin2hex(random_bytes(4)) . '@unknown-' . bin2hex(random_bytes(4)) . '.org';
+        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'student');
+        $_SESSION['user_id'] = $this->users->loginUser($email, 'Secret123!')[0]['id'];
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('promotion_university_unknown');
+        $this->promotions->createPromotion('Outsider Promotion');
     }
 
     public function testFolderCreationAndListing(): void

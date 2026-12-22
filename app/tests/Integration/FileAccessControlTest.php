@@ -8,6 +8,7 @@ use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use PDO;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestUniversity;
 
 /**
  * An ambassador acts with the promotion id from their session: every approve / reject / delete
@@ -36,6 +37,7 @@ final class FileAccessControlTest extends TestCase
         $this->users = new UserRepository($this->pdo);
         $this->promotions = new PromotionRepository($this->pdo);
         $this->files = new FileRepository($this->pdo);
+        TestUniversity::forDomain($this->pdo);
     }
 
     /** @return array{0: string, 1: string} [promotion id, uploader user id] */

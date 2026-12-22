@@ -4,6 +4,7 @@ namespace Tests\Integration;
 
 use PDO;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestUniversity;
 
 final class AdminPagesTest extends TestCase
 {
@@ -100,13 +101,13 @@ final class AdminPagesTest extends TestCase
         [$studentId, $studentEmail] = $this->createUser('student');
         [$otherId, $otherEmail] = $this->createUser('student');
         $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
-        $stmt = $this->db->prepare("INSERT INTO promotions (id, name, status) VALUES (?, 'HTTP test', 'active')");
-        $stmt->execute([$this->promotionId]);
+        $stmt = $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'HTTP test', 'active', ?)");
+        $stmt->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
         $stmt = $this->db->prepare('UPDATE users SET promotion_id = ? WHERE id = ?');
         $stmt->execute([$this->promotionId, $studentId]);
         $this->otherPromotionId = $this->db->query('SELECT UUID()')->fetchColumn();
-        $stmt = $this->db->prepare("INSERT INTO promotions (id, name, status) VALUES (?, 'HTTP test extended', 'active')");
-        $stmt->execute([$this->otherPromotionId]);
+        $stmt = $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'HTTP test extended', 'active', ?)");
+        $stmt->execute([$this->otherPromotionId, TestUniversity::forDomain($this->db)]);
         $stmt = $this->db->prepare('UPDATE users SET promotion_id = ? WHERE id = ?');
         $stmt->execute([$this->otherPromotionId, $otherId]);
 
@@ -195,8 +196,8 @@ final class AdminPagesTest extends TestCase
         [, $adminEmail] = $this->createUser('admin');
         [$studentId, $studentEmail] = $this->createUser('student');
         $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
-        $stmt = $this->db->prepare("INSERT INTO promotions (id, name, status) VALUES (?, 'Announcement test', 'active')");
-        $stmt->execute([$this->promotionId]);
+        $stmt = $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'Announcement test', 'active', ?)");
+        $stmt->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
         $stmt = $this->db->prepare('UPDATE users SET promotion_id = ? WHERE id = ?');
         $stmt->execute([$this->promotionId, $studentId]);
         $savedSettings = $this->db->query("SELECT setting_key, value FROM settings WHERE setting_key IN ('announcement_text', 'announcement_enabled')")->fetchAll(PDO::FETCH_KEY_PAIR);

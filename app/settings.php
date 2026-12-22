@@ -124,6 +124,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $success = t('promotion_request_success');
             header("Location: settings.php?success=promo_created");
             exit;
+        } catch (\InvalidArgumentException $e) {
+            $error = $e->getMessage() === 'promotion_university_unknown'
+                ? t('promotion_university_unknown')
+                : t('promotion_request_error');
         } catch (\Exception $e) {
             $error = t('promotion_request_error');
         }

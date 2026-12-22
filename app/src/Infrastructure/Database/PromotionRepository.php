@@ -11,15 +11,31 @@ use RuntimeException;
 
 final class PromotionRepository extends DatabaseRepository
 {
-    public function createPromotion(string $name): string
+    /**
+     * Creates a pending promotion for the signed-in user.
+     *
+     * Without $universityId, the promotion belongs to the university of the creator's email domain.
+     *
+     * @throws InvalidArgumentException 'promotion_university_unknown' if the creator's domain belongs to no university
+     */
+    public function createPromotion(string $name, ?string $universityId = null): string
     {
+        $creatorId = $_SESSION['user_id'];
+        if ($universityId === null) {
+            $university = (new UniversityRepository($this->connection()))->findForUser((string) $creatorId);
+            if ($university === null) {
+                throw new InvalidArgumentException('promotion_university_unknown');
+            }
+            $universityId = $university['id'];
+        }
+
         $promotionId = $this->connection()->query('SELECT UUID()')->fetchColumn();
         if (!is_string($promotionId)) {
             throw new RuntimeException('Could not generate a promotion UUID.');
         }
 
-        $stmt = $this->connection()->prepare("INSERT INTO promotions (id, name, status, created_by) VALUES (?, ?, 'pending', ?)");
-        $stmt->execute([$promotionId, InputSanitizer::sanitize($name), $_SESSION['user_id']]);
+        $stmt = $this->connection()->prepare("INSERT INTO promotions (id, name, status, university_id, created_by) VALUES (?, ?, 'pending', ?, ?)");
+        $stmt->execute([$promotionId, InputSanitizer::sanitize($name), $universityId, $creatorId]);
         return $promotionId;
     }
 

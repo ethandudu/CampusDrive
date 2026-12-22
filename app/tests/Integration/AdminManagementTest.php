@@ -11,6 +11,7 @@ use InvalidArgumentException;
 use PDO;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Tests\Support\TestUniversity;
 
 final class AdminManagementTest extends TestCase
 {
@@ -39,6 +40,7 @@ final class AdminManagementTest extends TestCase
         $this->users = new UserRepository($this->db);
         $this->promotions = new PromotionRepository($this->db);
         $this->files = new FileRepository($this->db);
+        TestUniversity::forDomain($this->db);
         $this->directory = sys_get_temp_dir() . '/campusdrive_admin_' . bin2hex(random_bytes(6));
         mkdir($this->directory);
     }

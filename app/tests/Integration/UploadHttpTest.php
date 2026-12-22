@@ -5,6 +5,7 @@ namespace Tests\Integration;
 use CampusDrive\Infrastructure\Storage\UploadStorage;
 use PDO;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestUniversity;
 
 final class UploadHttpTest extends TestCase
 {
@@ -29,7 +30,8 @@ final class UploadHttpTest extends TestCase
         $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
         $this->userId = $this->db->query('SELECT UUID()')->fetchColumn();
         $this->email = 'upload_' . bin2hex(random_bytes(6)) . '@example.com';
-        $this->db->prepare("INSERT INTO promotions (id, name, status) VALUES (?, 'Upload test', 'active')")->execute([$this->promotionId]);
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'Upload test', 'active', ?)")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
         $this->db->prepare("INSERT INTO users (id, email, password, role, language, promotion_id) VALUES (?, ?, ?, 'student', 'en', ?)")
             ->execute([$this->userId, $this->email, password_hash('Password123!', PASSWORD_DEFAULT), $this->promotionId]);
     }
