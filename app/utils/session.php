@@ -9,7 +9,10 @@ require_once __DIR__ . '/db.php';
  * Opens an authenticated session for a user row (as returned by UserRepository).
  * The session ID and CSRF token are rotated so a pre-login ID can never be reused.
  *
- * @param array{id: string, role: string, promotion_id: ?string, password: string} $user
+ * The session holds no promotion: each page reads the promotion from its request and checks the membership
+ * in the database (utils/access.php).
+ *
+ * @param array{id: string, role: string, password: string} $user
  */
 function startAuthenticatedSession(array $user): void
 {
@@ -17,7 +20,6 @@ function startAuthenticatedSession(array $user): void
 
     $_SESSION['user_id'] = $user['id'];
     $_SESSION['role'] = $user['role'];
-    $_SESSION['promotion_id'] = $user['promotion_id'];
     $_SESSION['auth_fingerprint'] = SessionPolicy::fingerprint($user['password']);
     $_SESSION['auth_time'] = $_SESSION['last_activity'] = time();
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -91,7 +93,6 @@ if (session_status() === PHP_SESSION_NONE) {
 
         if (SessionPolicy::matchesUser($_SESSION, $state)) {
             $_SESSION['role'] = $state['role'];
-            $_SESSION['promotion_id'] = $state['promotion_id'];
             $_SESSION['last_activity'] = time();
         } else {
             $_SESSION = [];

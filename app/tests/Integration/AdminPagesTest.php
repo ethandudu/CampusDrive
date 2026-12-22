@@ -324,4 +324,37 @@ final class AdminPagesTest extends TestCase
             $this->db->prepare('DELETE FROM universities WHERE name LIKE ?')->execute(["%HTTP university {$suffix}%"]);
         }
     }
+
+    public function testLoginSendsEachUserToTheirHomePage(): void
+    {
+        [, $adminEmail] = $this->createUser('admin');
+        [$memberId, $memberEmail] = $this->createUser('student');
+        [$pendingId, $pendingEmail] = $this->createUser('student');
+        [, $loneEmail] = $this->createUser('student');
+        $university = TestUniversity::forDomain($this->db);
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'Home active', 'active', ?)")
+            ->execute([$this->promotionId, $university]);
+        $this->otherPromotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'Home pending', 'pending', ?)")
+            ->execute([$this->otherPromotionId, $university]);
+        $member = $this->db->prepare('INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, ?)');
+        $member->execute([$this->promotionId, $memberId, 'member']);
+        $member->execute([$this->otherPromotionId, $pendingId, 'ambassador']);
+
+        foreach ([
+            $adminEmail => 'Location: admin.php',
+            $memberEmail => 'Location: student.php?promotion=' . urlencode($this->promotionId),
+            $pendingEmail => 'Location: discover.php',
+            $loneEmail => 'Location: discover.php',
+        ] as $email => $location) {
+            $this->cookie = '';
+            [, $login] = $this->request('login.php');
+            preg_match('/name="csrf_token" value="([^"]+)"/', $login, $match);
+            [$headers] = $this->request('login.php', [
+                'csrf_token' => $match[1], 'email' => $email, 'password' => 'Password123!', 'action' => 'login',
+            ]);
+            $this->assertContains($location, $headers, $email);
+        }
+    }
 }

@@ -7,6 +7,7 @@ require_once 'utils/db.php';
 $userRepository = new UserRepository();
 $logRepository = new LogRepository();
 require_once 'utils/session.php';
+require_once 'utils/access.php';
 require_once 'utils/i18n.php';
 $compose = json_decode(file_get_contents(__DIR__ . '/composer.json'), true);
 $appVersion = is_array($compose) ? ($compose['version'] ?? '') : '';
@@ -71,11 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? $user['language']
             : DEFAULT_LOCALE;
 
-        if ($user['role'] === 'admin') {
-            header('Location: admin.php');
-        } else {
-            header('Location: student.php');
-        }
+        header('Location: ' . userHomePage((string) $user['id'], (string) $user['role']));
         exit;
     } else {
         $logRepository->logLogin(false, null, $_POST['email']);

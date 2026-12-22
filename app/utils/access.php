@@ -1,5 +1,6 @@
 <?php
 
+use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Security\PromotionAccess;
 use CampusDrive\Infrastructure\Security\PromotionAccessDenied;
 
@@ -47,6 +48,23 @@ function guardPromotionAccess(callable $check): array
         header('Location: ' . promotionAccessRedirect($denied));
         exit;
     }
+}
+
+/**
+ * Where a signed-in user lands: the admin dashboard, the student area of their first active promotion, or the
+ * hub when they belong to no active promotion yet.
+ */
+function userHomePage(string $userId, string $role): string
+{
+    if ($role === 'admin') {
+        return 'admin.php';
+    }
+    foreach ((new MembershipRepository())->listForUser($userId) as $promotion) {
+        if ($promotion['status'] === 'active') {
+            return 'student.php?promotion=' . urlencode((string) $promotion['id']);
+        }
+    }
+    return 'discover.php';
 }
 
 function promotionAccessRedirect(PromotionAccessDenied $denied): string

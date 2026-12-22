@@ -95,7 +95,7 @@ final class UserRepository extends DatabaseRepository
      */
     public function getSessionState(string $user_id): ?array
     {
-        $stmt = $this->connection()->prepare("SELECT id, role, promotion_id, password FROM users WHERE id = ?");
+        $stmt = $this->connection()->prepare("SELECT id, role, password FROM users WHERE id = ?");
         $stmt->execute([$user_id]);
         return $stmt->fetch() ?: null;
     }
