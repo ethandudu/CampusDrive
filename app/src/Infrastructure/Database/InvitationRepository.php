@@ -8,9 +8,28 @@ final class InvitationRepository extends DatabaseRepository
 {
     public function getInvitationByToken(string $token): ?array
     {
-        $stmt = $this->connection()->prepare("SELECT * FROM invitations WHERE token = ? AND is_used = 0");
+        $stmt = $this->connection()->prepare(
+            'SELECT * FROM invitations WHERE token = ? AND is_used = 0 AND (expires_at IS NULL OR expires_at > NOW())'
+        );
         $stmt->execute([InputSanitizer::sanitize($token)]);
         return $stmt->fetch() ?: null;
+    }
+
+    /**
+     * Marks a valid invitation as used and returns it, or returns null if the token is unknown, used or expired.
+     * The update is conditional, so two requests with the same token cannot both get the invitation.
+     */
+    public function consumeInvitation(string $token): ?array
+    {
+        $invitation = $this->getInvitationByToken($token);
+        if ($invitation === null) {
+            return null;
+        }
+        $stmt = $this->connection()->prepare(
+            'UPDATE invitations SET is_used = 1 WHERE id = ? AND is_used = 0 AND (expires_at IS NULL OR expires_at > NOW())'
+        );
+        $stmt->execute([$invitation['id']]);
+        return $stmt->rowCount() === 1 ? $invitation : null;
     }
 
     public function markInvitationAsUsed(string $token): bool

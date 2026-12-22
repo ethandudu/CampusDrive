@@ -1,7 +1,9 @@
 <?php
 
+use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\InvitationRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
+use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\UniversityRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Security\PasswordPolicy;
@@ -36,8 +38,6 @@ $message = ''; $error = '';
 $token = htmlspecialchars(trim($_GET['token'] ?? ''));
 $invitation = null;
 $invited_email = '';
-$promo_id = null;
-$role = 'ambassador';
 
 if (isset($_GET['error'])) {
     switch ($_GET['error']) {
@@ -55,7 +55,6 @@ if ($token) {
 
     if ($invitation) {
         $invited_email = $invitation['email'];
-        $promo_id = $invitation['promotion_id'];
         $message = t('invitation_recognized');
     } else {
         $error = t('invalid_invitation');
@@ -107,9 +106,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$error) {
         try {
-            if ($token && is_array($invitation)) {
-                $role = $invitation['role'] ?? 'student';
-            }
+            // The invitation link proves the address: no activation email. Without one, the account is
+            // activated from the link sent by email, then its owner joins or requests a promotion from the hub.
+            $invited = $token && is_array($invitation);
 
             // Never reveal that an address is already registered: answer exactly as for a new
             // account and tell the real owner by email instead.
@@ -117,26 +116,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $logRepository->logRegister(false, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
                 $accountExistsEmail = accountExistsEmailTemplate($email, rtrim(APP_BASE_URL, '/') . '/login.php');
                 (new Mailer)->sendMail(strtolower($email), $accountExistsEmail['subject'], $accountExistsEmail['body']);
-                header('Location: login.php?registered=' . ($role === 'student' ? '1' : '2'));
+                header('Location: login.php?registered=' . ($invited ? '1' : '2'));
                 exit;
             }
 
-            $user = $userRepository->createUser($email, $password, $promo_id, $role);
-            $logRepository->logRegister($user[0] == 1, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
-            if ($user[0] == 1) {
-                if ($role === 'student') {
-                    $invitationRepository->markInvitationAsUsed($token);
-                    $welcomeEmail = welcomeEmailTemplate($email);
-                    (new Mailer)->sendMail(strtolower($email), $welcomeEmail['subject'], $welcomeEmail['body']);
-                    header("Location: login.php?registered=1");
-                } else {
-                    $activationLink = rtrim(APP_BASE_URL, '/') . '/activate.php?token=' . urlencode($user[1]);
-                    $activationEmail = activateAccountEmailTemplate($email, $activationLink);
-                    (new Mailer)->sendMail($email, $activationEmail['subject'], $activationEmail['body']);
-                    header("Location: login.php?registered=2");
+            if ($invited) {
+                // Account, membership and used invitation together: a token can only be used once.
+                $connection = DatabaseConnection::getConnection();
+                $connection->beginTransaction();
+                try {
+                    $consumed = $invitationRepository->consumeInvitation($token);
+                    if ($consumed === null) {
+                        throw new \InvalidArgumentException(t('invalid_invitation'));
+                    }
+                    $user = $userRepository->createUser($email, $password, emailVerified: true);
+                    (new MembershipRepository($connection))->addMember((string) $consumed['promotion_id'], $user['id']);
+                    $connection->commit();
+                } catch (\Throwable $e) {
+                    $connection->rollBack();
+                    throw $e;
                 }
-                exit;
+                $logRepository->logRegister(true, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
+                $welcomeEmail = welcomeEmailTemplate($email);
+                (new Mailer)->sendMail(strtolower($email), $welcomeEmail['subject'], $welcomeEmail['body']);
+                header("Location: login.php?registered=1");
+            } else {
+                $user = $userRepository->createUser($email, $password);
+                $logRepository->logRegister(true, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
+                $activationLink = rtrim(APP_BASE_URL, '/') . '/activate.php?token=' . urlencode((string) $user['activation_token']);
+                $activationEmail = activateAccountEmailTemplate($email, $activationLink);
+                (new Mailer)->sendMail($email, $activationEmail['subject'], $activationEmail['body']);
+                header("Location: login.php?registered=2");
             }
+            exit;
         } catch (\InvalidArgumentException $e) {
             $logRepository->logRegister(false, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
             $error = $e->getMessage();

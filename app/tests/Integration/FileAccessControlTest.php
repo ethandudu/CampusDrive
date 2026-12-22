@@ -44,8 +44,8 @@ final class FileAccessControlTest extends TestCase
     private function createPromotionWithUploader(string $name): array
     {
         $email = 'acl_' . bin2hex(random_bytes(4)) . '@example.com';
-        $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'ambassador');
-        $this->users->activateUser($created[1]);
+        $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT));
+        $this->users->activateUser($created['activation_token']);
         $user = $this->users->loginUser($email, 'Secret123!');
         $_SESSION['user_id'] = $user[0]['id'];
 

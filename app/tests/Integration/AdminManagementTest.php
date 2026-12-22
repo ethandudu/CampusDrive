@@ -3,6 +3,7 @@
 namespace Tests\Integration;
 
 use CampusDrive\Infrastructure\Database\FileRepository;
+use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Session\SessionPolicy;
@@ -66,9 +67,13 @@ final class AdminManagementTest extends TestCase
     private function user(string $role = 'student', ?string $promotionId = null): array
     {
         $email = 'admin_test_' . bin2hex(random_bytes(8)) . '@example.com';
-        $created = $this->users->createUser($email, password_hash('Password123!', PASSWORD_DEFAULT), $promotionId, $role);
-        if ($created[1] !== null) {
-            $this->users->activateUser($created[1]);
+        $created = $this->users->createUser($email, password_hash('Password123!', PASSWORD_DEFAULT), emailVerified: true);
+        if ($promotionId !== null) {
+            (new MembershipRepository($this->db))->addMember(
+                $promotionId,
+                $created['id'],
+                $role === 'ambassador' ? MembershipRepository::ROLE_AMBASSADOR : MembershipRepository::ROLE_MEMBER
+            );
         }
         $user = $this->users->loginUser($email, 'Password123!')[0];
         $this->userIds[] = (string) $user['id'];

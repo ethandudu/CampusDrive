@@ -47,7 +47,7 @@ final class DatabaseIntegrationTest extends TestCase
         $email = 'integration_' . bin2hex(random_bytes(4)) . '@example.com';
         $password = password_hash('Secret123!', PASSWORD_DEFAULT);
 
-        $this->assertTrue($this->users->createUser($email, $password, null, 'student')[0]);
+        $this->assertNotEmpty($this->users->createUser($email, $password, emailVerified: true)['id']);
 
         $user = $this->users->loginUser($email, 'Secret123!');
         $this->assertNotNull($user);
@@ -60,7 +60,7 @@ final class DatabaseIntegrationTest extends TestCase
         $email = 'integration_' . bin2hex(random_bytes(4)) . '@example.com';
         $password = password_hash('Secret123!', PASSWORD_DEFAULT);
 
-        $this->users->createUser($email, $password, null, 'student');
+        $this->users->createUser($email, $password, emailVerified: true);
 
         $this->assertNull($this->users->loginUser($email, 'WrongPassword!'));
     }
@@ -68,7 +68,7 @@ final class DatabaseIntegrationTest extends TestCase
     public function testPasswordChangeInvalidatesTheSessionFingerprint(): void
     {
         $email = 'session_' . bin2hex(random_bytes(4)) . '@example.com';
-        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'student');
+        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), emailVerified: true);
         $user = $this->users->loginUser($email, 'Secret123!');
         $session = ['auth_fingerprint' => SessionPolicy::fingerprint($user[0]['password'])];
 
@@ -82,7 +82,7 @@ final class DatabaseIntegrationTest extends TestCase
     public function testFailedPasswordChangeOutputsNothingAndKeepsTheSession(): void
     {
         $email = 'session_' . bin2hex(random_bytes(4)) . '@example.com';
-        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'student');
+        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), emailVerified: true);
         $user = $this->users->loginUser($email, 'Secret123!');
         $session = ['auth_fingerprint' => SessionPolicy::fingerprint($user[0]['password'])];
 
@@ -95,7 +95,7 @@ final class DatabaseIntegrationTest extends TestCase
     public function testSessionStateIsMissingForADeletedUser(): void
     {
         $email = 'session_' . bin2hex(random_bytes(4)) . '@example.com';
-        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'student');
+        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), emailVerified: true);
         $user = $this->users->loginUser($email, 'Secret123!');
 
         $this->users->deleteUser($user[0]['id']);
@@ -106,8 +106,8 @@ final class DatabaseIntegrationTest extends TestCase
     public function testPromotionLifecycle(): void
     {
         $email = 'ambassador_' . bin2hex(random_bytes(4)) . '@example.com';
-        $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'ambassador');
-        $this->assertTrue($this->users->activateUser($created[1]));
+        $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT));
+        $this->assertTrue($this->users->activateUser($created['activation_token']));
         $user = $this->users->loginUser($email, 'Secret123!');
 
         $_SESSION['user_id'] = $user[0]['id'];
@@ -136,7 +136,7 @@ final class DatabaseIntegrationTest extends TestCase
     public function testPromotionBelongsToTheUniversityOfItsCreator(): void
     {
         $email = 'creator_' . bin2hex(random_bytes(4)) . '@example.com';
-        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'student');
+        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), emailVerified: true);
         $_SESSION['user_id'] = $this->users->loginUser($email, 'Secret123!')[0]['id'];
 
         $promotionId = $this->promotions->createPromotion('University Test Promotion');
@@ -153,7 +153,7 @@ final class DatabaseIntegrationTest extends TestCase
     public function testPromotionCreationIsRefusedOutsideAKnownUniversity(): void
     {
         $email = 'outsider_' . bin2hex(random_bytes(4)) . '@unknown-' . bin2hex(random_bytes(4)) . '.org';
-        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'student');
+        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), emailVerified: true);
         $_SESSION['user_id'] = $this->users->loginUser($email, 'Secret123!')[0]['id'];
 
         $this->expectException(\InvalidArgumentException::class);
@@ -164,8 +164,8 @@ final class DatabaseIntegrationTest extends TestCase
     public function testFolderCreationAndListing(): void
     {
         $email = 'folderowner_' . bin2hex(random_bytes(4)) . '@example.com';
-        $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'ambassador');
-        $this->assertTrue($this->users->activateUser($created[1]));
+        $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT));
+        $this->assertTrue($this->users->activateUser($created['activation_token']));
         $user = $this->users->loginUser($email, 'Secret123!');
         $_SESSION['user_id'] = $user[0]['id'];
 

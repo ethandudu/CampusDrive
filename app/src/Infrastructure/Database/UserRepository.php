@@ -12,7 +12,16 @@ final class UserRepository extends DatabaseRepository
      */
     private const DUMMY_PASSWORD_HASH = '$2y$12$gqiByudwfFD6.bVw5.faxehqAJ13seW/6kgJZ/HS0Poj.VqaodITW';
 
-    public function createUser(string $email, string $password, ?string $promotion_id, string $role): array
+    /**
+     * Creates a student account (the global role; roles in promotions live in promotion_members).
+     *
+     * An address not yet verified gets an activation token: the account cannot sign in until the link sent by
+     * email is opened. An address proven by an invitation link is verified.
+     *
+     * @return array{id: string, activation_token: ?string}
+     * @throws InvalidArgumentException if the address is invalid or already registered
+     */
+    public function createUser(string $email, string $password, bool $emailVerified = false): array
     {
         if (!InputSanitizer::isValidEmail($email)) {
             throw new InvalidArgumentException("Adresse email invalide.");
@@ -21,24 +30,15 @@ final class UserRepository extends DatabaseRepository
         if ($this->isEmailRegistered($email)) {
             throw new InvalidArgumentException("Cette adresse email est déjà utilisée.");
         }
-        if (!in_array($role, ['student', 'ambassador'], true)) {
-            throw new InvalidArgumentException('Invalid role.');
+        $activationToken = $emailVerified ? null : bin2hex(random_bytes(16));
+        $id = $this->connection()->query('SELECT UUID()')->fetchColumn();
+        if (!is_string($id)) {
+            throw new \RuntimeException('Could not generate a user UUID.');
         }
 
-        if ($role === 'ambassador') {
-            $activationToken = bin2hex(random_bytes(16));
-        } else {
-            $activationToken = null;
-        }
-
-        $stmt = $this->connection()->prepare("INSERT INTO users (email, password, role, promotion_id, activation_token) VALUES (?, ?, ?, ?, ?)");
-        return [$stmt->execute([
-            InputSanitizer::sanitize($email),
-            $password,
-            InputSanitizer::sanitize($role),
-            InputSanitizer::sanitize($promotion_id),
-            $activationToken ?? null
-        ]), $activationToken];
+        $stmt = $this->connection()->prepare("INSERT INTO users (id, email, password, role, activation_token) VALUES (?, ?, ?, 'student', ?)");
+        $stmt->execute([$id, InputSanitizer::sanitize($email), $password, $activationToken]);
+        return ['id' => $id, 'activation_token' => $activationToken];
     }
 
     public function deleteUser(string $user_id): bool
