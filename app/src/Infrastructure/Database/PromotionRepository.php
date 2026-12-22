@@ -83,6 +83,40 @@ final class PromotionRepository extends DatabaseRepository
         return $stmt->fetch() ?: null;
     }
 
+    /**
+     * Activates a promotion request. Its creator, if the account still exists, is (again) its ambassador:
+     * a promotion is never activated without one.
+     *
+     * @throws InvalidArgumentException 'admin_record_missing' or 'admin_promotion_without_ambassador'
+     */
+    public function approvePromotion(string $promotionId): void
+    {
+        $connection = $this->connection();
+        $connection->beginTransaction();
+        try {
+            $stmt = $connection->prepare("SELECT created_by FROM promotions WHERE id = ? AND status = 'pending' FOR UPDATE");
+            $stmt->execute([$promotionId]);
+            $promotion = $stmt->fetch();
+            if (!$promotion) {
+                throw new InvalidArgumentException('admin_record_missing');
+            }
+            if ($promotion['created_by'] !== null) {
+                $connection->prepare(
+                    "INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, 'ambassador')
+                     ON DUPLICATE KEY UPDATE role = 'ambassador'"
+                )->execute([$promotionId, $promotion['created_by']]);
+            }
+            if ((new MembershipRepository($connection))->countAmbassadors($promotionId) === 0) {
+                throw new InvalidArgumentException('admin_promotion_without_ambassador');
+            }
+            $connection->prepare("UPDATE promotions SET status = 'active' WHERE id = ?")->execute([$promotionId]);
+            $connection->commit();
+        } catch (\Throwable $e) {
+            $connection->rollBack();
+            throw $e;
+        }
+    }
+
     public function updatePromotionStatus(string $promotion_id, string $status): bool
     {
         $stmt = $this->connection()->prepare("UPDATE promotions SET status = ? WHERE id = ?");
@@ -136,6 +170,12 @@ final class PromotionRepository extends DatabaseRepository
         }
     }
 
+    /**
+     * Makes an activated member of the promotion its ambassador, in place of a current ambassador
+     * (who stays a member) or in addition to the others when $oldUserId is null.
+     *
+     * @throws InvalidArgumentException 'admin_record_missing' or 'admin_invalid_ambassador'
+     */
     public function replaceAmbassador(string $promotionId, ?string $oldUserId, string $newUserId): void
     {
         $connection = $this->connection();
@@ -146,24 +186,27 @@ final class PromotionRepository extends DatabaseRepository
             if ($stmt->fetchColumn() === false) {
                 throw new InvalidArgumentException('admin_record_missing');
             }
-            $stmt = $connection->prepare('SELECT id, role, promotion_id, activation_token FROM users WHERE id IN (?, ?) ORDER BY id FOR UPDATE');
-            $stmt->execute([$oldUserId ?? $newUserId, $newUserId]);
+            $stmt = $connection->prepare(
+                'SELECT m.user_id, m.role, u.activation_token
+                 FROM promotion_members m JOIN users u ON u.id = m.user_id
+                 WHERE m.promotion_id = ? AND m.user_id IN (?, ?) FOR UPDATE'
+            );
+            $stmt->execute([$promotionId, $oldUserId ?? $newUserId, $newUserId]);
             $rows = [];
             foreach ($stmt->fetchAll() as $row) {
-                $rows[(string) $row['id']] = $row;
+                $rows[(string) $row['user_id']] = $row;
             }
             $old = $oldUserId === null ? null : ($rows[$oldUserId] ?? null);
             $new = $rows[$newUserId] ?? null;
-            if (($oldUserId !== null && (!$old || $old['role'] !== 'ambassador' || $old['promotion_id'] !== $promotionId))
-                || !$new || $new['role'] !== 'student' || $new['promotion_id'] !== $promotionId || $new['activation_token'] !== null) {
+            if (($oldUserId !== null && (!$old || $old['role'] !== MembershipRepository::ROLE_AMBASSADOR))
+                || !$new || $new['role'] !== MembershipRepository::ROLE_MEMBER || $new['activation_token'] !== null) {
                 throw new InvalidArgumentException('admin_invalid_ambassador');
             }
+            $setRole = $connection->prepare('UPDATE promotion_members SET role = ? WHERE promotion_id = ? AND user_id = ?');
             if ($old !== null) {
-                $stmt = $connection->prepare("UPDATE users SET role = 'student' WHERE id = ?");
-                $stmt->execute([$oldUserId]);
+                $setRole->execute([MembershipRepository::ROLE_MEMBER, $promotionId, $oldUserId]);
             }
-            $stmt = $connection->prepare("UPDATE users SET role = 'ambassador' WHERE id = ?");
-            $stmt->execute([$newUserId]);
+            $setRole->execute([MembershipRepository::ROLE_AMBASSADOR, $promotionId, $newUserId]);
             $connection->commit();
         } catch (\Throwable $e) {
             $connection->rollBack();

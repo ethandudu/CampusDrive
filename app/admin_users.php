@@ -80,7 +80,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     } catch (InvalidArgumentException $e) {
         $allowed = ['admin_record_missing', 'invalid_admin_email', 'admin_email_taken', 'admin_cannot_delete_self', 'admin_confirm_ambassador_move', 'generic_error'];
-        $error = t(in_array($e->getMessage(), $allowed, true) ? $e->getMessage() : 'generic_error');
+        $error = t($e->getMessage() === 'last_ambassador' ? 'admin_last_ambassador' : (in_array($e->getMessage(), $allowed, true) ? $e->getMessage() : 'generic_error'));
     } catch (Throwable $e) {
         error_log('Admin user management: ' . $e->getMessage());
         $error = t($e->getMessage() === 'admin_mail_failed' ? 'admin_mail_failed' : 'generic_error');
@@ -101,7 +101,7 @@ if ($promotionFilter !== '') {
         $error = t('admin_record_missing');
         $allUsers = [];
     } else {
-        $allUsers = array_filter($allUsers, static fn(array $user): bool => $user['promotion_id'] === $promotionFilter);
+        $allUsers = array_filter($allUsers, static fn(array $user): bool => in_array($promotionFilter, array_column($user['memberships'], 'promotion_id'), true));
     }
 }
 if ($search !== '') {
@@ -109,8 +109,10 @@ if ($search !== '') {
         $fields = [
             html_entity_decode($user['email'], ENT_QUOTES, 'UTF-8'),
             t($user['role']),
-            html_entity_decode($user['promo_name'] ?? t('admin_unassigned'), ENT_QUOTES, 'UTF-8'),
         ];
+        foreach ($user['memberships'] ?: [['name' => t('admin_unassigned')]] as $membership) {
+            $fields[] = html_entity_decode($membership['name'], ENT_QUOTES, 'UTF-8');
+        }
         foreach ($fields as $field) {
             if (mb_stripos($field, $search, 0, 'UTF-8') !== false) {
                 return true;
@@ -120,6 +122,15 @@ if ($search !== '') {
     });
 }
 function adminUserEscape(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
+/** "Promo A (Ambassador), Promo B", or "No promotion". */
+function adminUserMemberships(array $user): string
+{
+    if (!$user['memberships']) {
+        return t('admin_unassigned');
+    }
+    return implode(', ', array_map(static fn(array $m): string => html_entity_decode($m['name'], ENT_QUOTES, 'UTF-8')
+        . ($m['role'] === 'ambassador' ? ' (' . t('role_ambassador') . ')' : ''), $user['memberships']));
+}
 ?>
 <!DOCTYPE html>
 <html lang="<?= adminUserEscape(locale()) ?>">
@@ -170,7 +181,7 @@ function adminUserEscape(string $value): string { return htmlspecialchars($value
                     <tr>
                         <td><?= adminUserEscape($email) ?></td>
                         <td><?= adminUserEscape(t($user['role'])) ?></td>
-                        <td><?= adminUserEscape(html_entity_decode($user['promo_name'] ?? t('admin_unassigned'), ENT_QUOTES, 'UTF-8')) ?></td>
+                        <td><?= adminUserEscape(adminUserMemberships($user)) ?></td>
                         <td>
                             <div class="d-flex flex-wrap gap-2">
                                 <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#email-modal-<?= $id ?>"><?= t('admin_change_email') ?></button>
@@ -190,7 +201,12 @@ function adminUserEscape(string $value): string { return htmlspecialchars($value
     </div>
 </main>
 <?php foreach ($allUsers as $user): ?>
-    <?php $id = adminUserEscape((string) $user['id']); $email = html_entity_decode($user['email'], ENT_QUOTES, 'UTF-8'); ?>
+    <?php
+    $id = adminUserEscape((string) $user['id']);
+    $email = html_entity_decode($user['email'], ENT_QUOTES, 'UTF-8');
+    $currentPromotion = count($user['memberships']) === 1 ? $user['memberships'][0]['promotion_id'] : null;
+    $needsConfirmation = count($user['memberships']) > 1 || in_array('ambassador', array_column($user['memberships'], 'role'), true);
+    ?>
     <div class="modal fade" id="email-modal-<?= $id ?>" tabindex="-1" aria-labelledby="email-title-<?= $id ?>" aria-hidden="true">
         <div class="modal-dialog">
             <form method="POST" action="admin_users.php<?= adminUserEscape($searchQuery) ?>" class="modal-content">
@@ -222,14 +238,15 @@ function adminUserEscape(string $value): string { return htmlspecialchars($value
                 </div>
                 <div class="modal-body">
                     <p><?= adminUserEscape($email) ?></p>
+                    <p class="small text-muted"><?= t('admin_current_promotions') ?> : <?= adminUserEscape(adminUserMemberships($user)) ?></p>
                     <label class="form-label" for="promotion-<?= $id ?>"><?= t('promotion_name') ?></label>
                     <select class="form-select mb-2" id="promotion-<?= $id ?>" name="promotion_id">
                         <option value=""><?= t('admin_unassigned') ?></option>
                         <?php foreach ($allPromotions as $promotion): ?>
-                            <option value="<?= adminUserEscape((string) $promotion['id']) ?>" <?= $user['promotion_id'] === $promotion['id'] ? 'selected' : '' ?>><?= adminUserEscape(html_entity_decode($promotion['name'], ENT_QUOTES, 'UTF-8')) ?> (<?= adminUserEscape(t($promotion['status'])) ?>)</option>
+                            <option value="<?= adminUserEscape((string) $promotion['id']) ?>" <?= $currentPromotion === (string) $promotion['id'] ? 'selected' : '' ?>><?= adminUserEscape(html_entity_decode($promotion['name'], ENT_QUOTES, 'UTF-8')) ?> (<?= adminUserEscape(t($promotion['status'])) ?>)</option>
                         <?php endforeach; ?>
                     </select>
-                    <?php if ($user['role'] === 'ambassador'): ?>
+                    <?php if ($needsConfirmation): ?>
                         <label class="d-block"><input type="checkbox" name="confirm_move" value="1"> <?= t('admin_ambassador_move_help') ?></label>
                     <?php endif; ?>
                 </div>

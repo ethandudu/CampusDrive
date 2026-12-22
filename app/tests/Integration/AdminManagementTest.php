@@ -116,28 +116,80 @@ final class AdminManagementTest extends TestCase
 
     public function testAmbassadorMovesAndReplacementsRespectMembership(): void
     {
-        $old = $this->user('ambassador');
+        $old = $this->user();
         $promotion = $this->promotion($old);
-        $this->users->updatePromotionForAdmin($old['id'], $promotion, true);
         $other = $this->user('ambassador', $promotion);
         $student = $this->user('student', $promotion);
         $outsider = $this->user();
+        $memberships = new MembershipRepository($this->db);
+
         $this->assertInvalid('admin_confirm_ambassador_move', fn() => $this->users->updatePromotionForAdmin($old['id'], null, false));
         $this->assertInvalid('admin_record_missing', fn() => $this->users->updatePromotionForAdmin($student['id'], 'missing', false));
         $this->assertInvalid('admin_invalid_ambassador', fn() => $this->promotions->replaceAmbassador($promotion, $old['id'], $outsider['id']));
+        $this->assertInvalid('admin_invalid_ambassador', fn() => $this->promotions->replaceAmbassador($promotion, $student['id'], $outsider['id']));
+
         $this->promotions->replaceAmbassador($promotion, $old['id'], $student['id']);
-        $this->assertSame('student', $this->users->getUserDetails($old['id'])['role']);
-        $this->assertSame('ambassador', $this->users->getUserDetails($student['id'])['role']);
-        $this->assertSame('ambassador', $this->users->getUserDetails($other['id'])['role']);
+        $this->assertSame('member', $memberships->getRole($promotion, $old['id']));
+        $this->assertSame('ambassador', $memberships->getRole($promotion, $student['id']));
+        $this->assertSame('ambassador', $memberships->getRole($promotion, $other['id']));
+        $this->assertSame('student', $this->users->getUserDetails($student['id'])['role'], 'the account role does not change');
+
+        // Moving a member: they leave every other promotion and join the new one as a member.
+        $target = $this->promotion($outsider);
+        $this->users->updatePromotionForAdmin($old['id'], $target, false);
+        $this->assertNull($memberships->getRole($promotion, $old['id']));
+        $this->assertSame('member', $memberships->getRole($target, $old['id']));
+
+        // The last ambassador of a promotion cannot be moved out of it, even with confirmation.
+        $this->assertInvalid('last_ambassador', fn() => $this->users->updatePromotionForAdmin($outsider['id'], $promotion, true));
+        $this->assertSame('ambassador', $memberships->getRole($target, $outsider['id']));
+
+        $this->assertInvalid('admin_confirm_ambassador_move', fn() => $this->users->updatePromotionForAdmin($student['id'], null, false));
         $this->users->updatePromotionForAdmin($student['id'], null, true);
-        $this->assertNull($this->users->getUserDetails($student['id'])['promotion_id']);
+        $this->assertSame([], $memberships->listForUser($student['id']));
+        $this->assertSame('ambassador', $memberships->getRole($promotion, $other['id']));
+    }
+
+    public function testLastAmbassadorRuleOnApprovalAndAccountDeletion(): void
+    {
+        $creator = $this->user();
+        $request = $this->promotion($creator);
+        $memberships = new MembershipRepository($this->db);
+
+        // Approval: the creator is (again) the ambassador; without one, the promotion stays pending.
+        $this->db->prepare('DELETE FROM promotion_members WHERE promotion_id = ?')->execute([$request]);
+        $this->promotions->approvePromotion($request);
+        $this->assertSame('active', $this->promotions->getPromotionStatus($request));
+        $this->assertSame('ambassador', $memberships->getRole($request, $creator['id']));
+        $this->assertInvalid('admin_record_missing', fn() => $this->promotions->approvePromotion($request));
+        $orphan = $this->promotion($creator);
+        $this->db->prepare('UPDATE promotions SET created_by = NULL WHERE id = ?')->execute([$orphan]);
+        $this->db->prepare('DELETE FROM promotion_members WHERE promotion_id = ?')->execute([$orphan]);
+        $this->assertInvalid('admin_promotion_without_ambassador', fn() => $this->promotions->approvePromotion($orphan));
+        $this->assertSame('pending', $this->promotions->getPromotionStatus($orphan));
+
+        // Deletion: refused for the last ambassador of an active promotion, by the user or an admin.
+        $admin = $this->user();
+        $this->assertInvalid('last_ambassador', fn() => $this->users->deleteAccount($creator['id']));
+        $this->assertInvalid('last_ambassador', fn() => $this->users->deleteUserForAdmin($creator['id'], $admin['id']));
+        $this->assertNotNull($this->users->getUserDetails($creator['id']));
+
+        // With a second ambassador, the account goes, and its own pending request with it.
+        $second = $this->user('ambassador', $request);
+        $_SESSION['user_id'] = $creator['id'];
+        $pending = $this->promotions->requestPromotion('Pending request');
+        $this->promotionIds[] = $pending;
+        $this->assertTrue($this->users->deleteAccount($creator['id']));
+        $this->assertNull($this->users->getUserDetails($creator['id']));
+        $this->assertNull($this->promotions->getPromotionDetails($pending));
+        $this->assertSame('active', $this->promotions->getPromotionStatus($request));
+        $this->assertSame('ambassador', $memberships->getRole($request, $second['id']));
     }
 
     public function testDeletionRetainsOrRemovesFilesAsAppropriate(): void
     {
-        $owner = $this->user('ambassador');
+        $owner = $this->user();
         $promotion = $this->promotion($owner);
-        $this->users->updatePromotionForAdmin($owner['id'], $promotion, true);
         $student = $this->user('student', $promotion);
         $session = ['auth_fingerprint' => SessionPolicy::fingerprint($student['password'])];
         file_put_contents($this->directory . '/test.pdf', 'test');
@@ -163,7 +215,7 @@ final class AdminManagementTest extends TestCase
         $this->promotions->deleteForAdmin($promotion, new UploadStorage($this->directory));
         $this->assertFileDoesNotExist($this->directory . '/test.pdf');
         $this->assertNull($this->promotions->getPromotionDetails($promotion));
-        $this->assertNull($this->users->getUserDetails($owner['id'])['promotion_id']);
-        $this->assertSame('ambassador', $this->users->getUserDetails($owner['id'])['role']);
+        $this->assertSame([], (new MembershipRepository($this->db))->listForUser($owner['id']));
+        $this->assertSame('student', $this->users->getUserDetails($owner['id'])['role']);
     }
 }

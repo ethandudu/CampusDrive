@@ -29,20 +29,22 @@ if (isset($_POST['approve_promo_id'])) {
     if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
     }
-    $promo_id = $_POST['approve_promo_id'];
+    $promo_id = (string) $_POST['approve_promo_id'];
     $promo_to_activate = $promotionRepository->getPromotionDetails($promo_id);
 
-    $promotionRepository->updatePromotionStatus($promo_id, 'active');
-
-    if ($promo_to_activate && !empty($promo_to_activate['created_by'])) {
-        $requester = $userRepository->getUserDetails((string) $promo_to_activate['created_by']);
-        if ($requester && !empty($requester['email'])) {
-            $activationEmail = promotionActivatedEmailTemplate($promo_to_activate['name']);
-            (new Mailer())->sendMail($requester['email'], $activationEmail['subject'], $activationEmail['body']);
+    try {
+        $promotionRepository->approvePromotion($promo_id);
+        if ($promo_to_activate && !empty($promo_to_activate['created_by'])) {
+            $requester = $userRepository->getUserDetails((string) $promo_to_activate['created_by']);
+            if ($requester && !empty($requester['email'])) {
+                $activationEmail = promotionActivatedEmailTemplate($promo_to_activate['name']);
+                (new Mailer())->sendMail($requester['email'], $activationEmail['subject'], $activationEmail['body']);
+            }
         }
+        $success = t('promotion_activated');
+    } catch (InvalidArgumentException $e) {
+        $error = t($e->getMessage() === 'admin_promotion_without_ambassador' ? 'admin_promotion_without_ambassador' : 'admin_record_missing');
     }
-
-    $success = t('promotion_activated');
 }
 
 // reject promotion request
@@ -94,6 +96,9 @@ $promotions = $promotionRepository->getPendingPromotions();
 
     <?php if (isset($success)): ?>
         <div class="alert alert-success"><?= htmlspecialchars($success) ?></div>
+    <?php endif; ?>
+    <?php if (isset($error)): ?>
+        <div class="alert alert-danger"><?= htmlspecialchars($error) ?></div>
     <?php endif; ?>
 
     <div class="row">

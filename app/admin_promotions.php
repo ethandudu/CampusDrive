@@ -67,8 +67,9 @@ $allPromotions = $promotions->getAllPromotions();
 $allUsers = $users->getAllUsers();
 $usersByPromotion = [];
 foreach ($allUsers as $user) {
-    if ($user['promotion_id'] !== null) {
-        $usersByPromotion[$user['promotion_id']][] = $user;
+    foreach ($user['memberships'] as $membership) {
+        // The role is the one in this promotion, not the account's.
+        $usersByPromotion[$membership['promotion_id']][] = ['role' => $membership['role']] + $user;
     }
 }
 if ($search !== '') {
@@ -153,7 +154,7 @@ function adminPromotionEscape(string $value): string { return htmlspecialchars($
     $name = html_entity_decode($promotion['name'], ENT_QUOTES, 'UTF-8');
     $members = $usersByPromotion[$promotion['id']] ?? [];
     $ambassadors = array_filter($members, static fn(array $u): bool => $u['role'] === 'ambassador');
-    $eligible = array_filter($members, static fn(array $u): bool => $u['role'] === 'student' && $u['activation_token'] === null);
+    $eligible = array_filter($members, static fn(array $u): bool => $u['role'] === 'member' && $u['activation_token'] === null);
     ?>
     <div class="modal fade" id="rename-modal-<?= $id ?>" tabindex="-1" aria-labelledby="rename-title-<?= $id ?>" aria-hidden="true">
         <div class="modal-dialog"><form method="POST" action="admin_promotions.php<?= adminPromotionEscape($searchQuery) ?>" class="modal-content">

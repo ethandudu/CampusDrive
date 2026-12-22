@@ -103,13 +103,12 @@ final class AdminPagesTest extends TestCase
         $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
         $stmt = $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'HTTP test', 'active', ?)");
         $stmt->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
-        $stmt = $this->db->prepare('UPDATE users SET promotion_id = ? WHERE id = ?');
-        $stmt->execute([$this->promotionId, $studentId]);
+        $member = $this->db->prepare("INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, 'member')");
+        $member->execute([$this->promotionId, $studentId]);
         $this->otherPromotionId = $this->db->query('SELECT UUID()')->fetchColumn();
         $stmt = $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'HTTP test extended', 'active', ?)");
         $stmt->execute([$this->otherPromotionId, TestUniversity::forDomain($this->db)]);
-        $stmt = $this->db->prepare('UPDATE users SET promotion_id = ? WHERE id = ?');
-        $stmt->execute([$this->otherPromotionId, $otherId]);
+        $member->execute([$this->otherPromotionId, $otherId]);
 
         foreach (['admin_users.php', 'admin_promotions.php'] as $page) {
             [$headers] = $this->request($page);
@@ -178,6 +177,23 @@ final class AdminPagesTest extends TestCase
         $this->assertContains('Location: admin_users.php?success=admin_updated&q=HTTP+test&promotion=' . $this->promotionId, $headers);
         [, $body] = $this->request('admin_users.php', ['csrf_token' => $csrf, 'action' => 'delete', 'user_id' => $adminId]);
         $this->assertStringContainsString('Vous ne pouvez pas supprimer votre propre compte ici.', $body);
+
+        // The other student becomes the ambassador of their promotion, which then keeps them.
+        [$headers] = $this->request('admin_promotions.php', ['csrf_token' => $csrf, 'action' => 'ambassador', 'promotion_id' => $this->otherPromotionId, 'old_user_id' => '', 'new_user_id' => $otherId]);
+        $this->assertContains('Location: admin_promotions.php?success=admin_updated', $headers);
+        $role = $this->db->prepare('SELECT role FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
+        $role->execute([$this->otherPromotionId, $otherId]);
+        $this->assertSame('ambassador', $role->fetchColumn());
+        [, $promotionPage] = $this->request('admin_promotions.php?q=extended');
+        $this->assertStringContainsString($otherEmail, $promotionPage);
+        [, $usersPage] = $this->request('admin_users.php?q=' . urlencode($otherEmail));
+        $this->assertStringContainsString('HTTP test extended (Ambassadeur)', $usersPage);
+        [, $body] = $this->request('admin_users.php', ['csrf_token' => $csrf, 'action' => 'delete', 'user_id' => $otherId]);
+        $this->assertStringContainsString('dernier ambassadeur d’une promotion active', $body);
+        [, $body] = $this->request('admin_users.php', ['csrf_token' => $csrf, 'action' => 'promotion', 'user_id' => $otherId, 'promotion_id' => $this->promotionId, 'confirm_move' => '1']);
+        $this->assertStringContainsString('dernier ambassadeur d’une promotion active', $body);
+        $role->execute([$this->otherPromotionId, $otherId]);
+        $this->assertSame('ambassador', $role->fetchColumn());
         [, $body] = $this->request('admin_users.php', ['csrf_token' => $csrf, 'action' => 'reset', 'user_id' => $studentId]);
         $this->assertStringContainsString('Impossible d’envoyer le message.', $body);
         [$headers] = $this->request('admin_promotions.php?q=HTTP+test', ['csrf_token' => $csrf, 'action' => 'rename', 'promotion_id' => $this->promotionId, 'name' => 'HTTP renamed']);

@@ -59,12 +59,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delet
     if (!is_string($current_password) || !$userRepository->verifyPassword((string) $user['id'], $current_password)) {
         recordFailedReauthentication();
         $error = t('current_password_incorrect');
-    } elseif ($userRepository->deleteUser((string) $user['id'])) {
-        destroySession();
-        header('Location: index.php');
-        exit;
     } else {
-        $error = t('account_deletion_error');
+        try {
+            if ($userRepository->deleteAccount((string) $user['id'])) {
+                destroySession();
+                header('Location: index.php');
+                exit;
+            }
+            $error = t('account_deletion_error');
+        } catch (InvalidArgumentException) {
+            // The last ambassador of an active promotion: deleteAccount() refuses before deleting anything.
+            $error = t('account_last_ambassador');
+        }
     }
 }
 
