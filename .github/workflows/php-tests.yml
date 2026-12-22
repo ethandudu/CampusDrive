@@ -69,6 +69,8 @@ jobs:
       S3_SECRET_KEY: ci
       S3_BUCKET_FILES: ci-files
       S3_BUCKET_QUARANTINE: ci-quarantine
+      # Emptied and rebuilt by MigrationTest
+      MIGRATION_TEST_DB_NAME: campusdrive_migration_test
 
     steps:
       - name: Checkout
@@ -84,6 +86,12 @@ jobs:
       - name: Load database schema
         run: |
           mysql --host=127.0.0.1 --port=3306 -u campususer -pcampuspassword campusdrive_test < init.sql
+
+      - name: Create the migration test database
+        run: |
+          mysql --host=127.0.0.1 --port=3306 -u root -prootpassword -e "
+            CREATE DATABASE campusdrive_migration_test;
+            GRANT ALL PRIVILEGES ON campusdrive_migration_test.* TO 'campususer'@'%';"
 
       - name: Install Composer dependencies
         working-directory: app
