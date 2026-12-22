@@ -409,4 +409,34 @@ final class AdminPagesTest extends TestCase
             $this->db->prepare('DELETE FROM promotions WHERE created_by = ?')->execute([$userId]);
         }
     }
+
+    public function testSettingsShowTheRoleInEachPromotionAndNoLongerCreatePromotions(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        $university = TestUniversity::forDomain($this->db);
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'Settings member', 'active', ?)")
+            ->execute([$this->promotionId, $university]);
+        $this->otherPromotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'Settings ambassador', 'pending', ?)")
+            ->execute([$this->otherPromotionId, $university]);
+        $member = $this->db->prepare('INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, ?)');
+        $member->execute([$this->promotionId, $userId, 'member']);
+        $member->execute([$this->otherPromotionId, $userId, 'ambassador']);
+
+        $this->login($email);
+        [, $page] = $this->request('settings.php');
+        $this->assertMatchesRegularExpression('/Settings member\s*<span class="badge bg-secondary ms-2">Membre</', $page);
+        $this->assertMatchesRegularExpression('/Settings ambassador\s*<span class="badge bg-secondary ms-2">Ambassadeur</', $page);
+        $this->assertStringContainsString('href="student.php?promotion=' . $this->promotionId . '"', $page);
+        $this->assertStringNotContainsString('href="student.php?promotion=' . $this->otherPromotionId . '"', $page);
+        $this->assertStringNotContainsString('name="promo_name"', $page);
+        $this->assertStringNotContainsString('Rôle actuel', $page);
+
+        preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+        $this->request('settings.php', ['csrf_token' => $match[1], 'action' => 'request_promo', 'promo_name' => 'Old form']);
+        $count = $this->db->prepare('SELECT COUNT(*) FROM promotions WHERE created_by = ?');
+        $count->execute([$userId]);
+        $this->assertSame(0, (int) $count->fetchColumn());
+    }
 }

@@ -96,12 +96,6 @@ final class PromotionRepository extends DatabaseRepository
         return $stmt->rowCount() > 0;
     }
 
-    public function attachUserToPromotion(string $user_id, string $promotion_id): bool
-    {
-        $stmt = $this->connection()->prepare("UPDATE users SET promotion_id = ? WHERE id = ?");
-        return $stmt->execute([InputSanitizer::sanitize($promotion_id), $user_id]);
-    }
-
     public function getPromotionStatus(?string $promotion_id): ?string
     {
         $stmt = $this->connection()->prepare("SELECT status FROM promotions WHERE id = ?");

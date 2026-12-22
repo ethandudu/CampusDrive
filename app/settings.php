@@ -1,13 +1,13 @@
 <?php
-use CampusDrive\Infrastructure\Database\PromotionRepository;
+use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Security\PasswordPolicy;
 
 require_once 'utils/db.php';
 
 $userRepository = new UserRepository();
-$promotionRepository = new PromotionRepository();
 require_once 'utils/session.php';
+require_once 'utils/access.php';
 require_once 'utils/i18n.php';
 require_once 'utils/mail.php';
 require_once 'utils/emailTemplates/password_changed.php';
@@ -25,9 +25,7 @@ if (isset($_GET['error'])) {
         $error = t('generic_error');
     }
 } elseif (isset($_GET['success'])) {
-    if ($_GET['success'] === 'promo_created') {
-        $success = t('promotion_request_success');
-    } elseif ($_GET['success'] === 'language_updated') {
+    if ($_GET['success'] === 'language_updated') {
         $success = t('language_updated');
     }
 }
@@ -110,29 +108,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'revok
     }
 }
 
-// Handle promotion request
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'request_promo') {
-    if ($user['promotion_id']) {
-        $error = t('promotion_already_assigned');
-    } else {
-        $promo_name = trim($_POST['promo_name']);
-        try {
-            $new_promo_id = $promotionRepository->createPromotion($promo_name);
-            $promotionRepository->attachUserToPromotion($user['id'], $new_promo_id);
-
-            $_SESSION['promotion_id'] = $new_promo_id;
-            $success = t('promotion_request_success');
-            header("Location: settings.php?success=promo_created");
-            exit;
-        } catch (\InvalidArgumentException $e) {
-            $error = $e->getMessage() === 'promotion_university_unknown'
-                ? t('promotion_university_unknown')
-                : t('promotion_request_error');
-        } catch (\Exception $e) {
-            $error = t('promotion_request_error');
-        }
-    }
-}
+$myPromotions = (new MembershipRepository())->listForUser((string) $user['id']);
+$homePage = userHomePage((string) $user['id'], (string) $user['role']);
 ?>
 <!DOCTYPE html>
 <html lang="<?= locale() ?>">
@@ -148,10 +125,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         <span class="navbar-brand mb-0 h1"><?= t('settings') ?></span>
         <img src="assets/img/campusdrivewhite.webp" alt="Logo" class="img-fluid" style="max-height: 50px;">
         <div>
-            <a href="student.php" class="btn btn-outline-light btn-sm me-2"><?= t('home') ?></a>
-            <?php if ($user['role'] === 'ambassador'): ?>
-                <a href="ambassador.php" class="btn btn-outline-light btn-sm me-2"><?= t('ambassador_area') ?></a>
-            <?php endif; ?>
+            <a href="<?= htmlspecialchars($homePage, ENT_QUOTES, 'UTF-8') ?>" class="btn btn-outline-light btn-sm me-2"><?= t('home') ?></a>
             <a href="settings.php" class="btn btn-light btn-sm me-2"><?= t('settings') ?></a>
             <form method="POST" action="logout.php" class="d-inline">
                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token']) ?>">
@@ -173,44 +147,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             <div class="card shadow-sm mb-4">
                 <div class="card-header bg-white fw-bold"><?= t('account') ?> (<?= htmlspecialchars($user['email']) ?>)</div>
                 <div class="card-body">
-                    <p><?= t('current_role') ?> : <span class="badge bg-primary text-uppercase"><?= t($user['role']) ?></span></p>
-
-                    <?php if ($user['promotion_id']): ?>
-                        <p><?= t('promotion_area') ?> : <b><?= htmlspecialchars($user['promo_name']) ?></b></p>
-                        <p><?= t('area_status') ?> :
-                            <?php if ($user['promo_status'] === 'active'): ?>
-                                <span class="badge bg-success"><?= t('active') ?></span>
-                            <?php else: ?>
-                                <span class="badge bg-warning text-dark"><?= t('pending_approval') ?></span>
-                            <?php endif; ?>
-                        </p>
-                    <?php else: ?>
-                        <p class="text-muted"><?= t('no_promotion') ?></p>
+                    <?php if ($user['role'] === 'admin'): ?>
+                        <p><?= t('current_role') ?> : <span class="badge bg-primary text-uppercase"><?= t('admin') ?></span></p>
                     <?php endif; ?>
+                    <h2 class="h6 mt-3"><?= t('my_promotions') ?></h2>
+                    <?php if (!$myPromotions): ?>
+                        <p class="text-muted"><?= t('no_promotion') ?></p>
+                    <?php else: ?>
+                        <ul class="list-group mb-3" id="my-promotions">
+                            <?php foreach ($myPromotions as $promotion): ?>
+                                <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                    <span>
+                                        <?= htmlspecialchars(html_entity_decode((string) $promotion['name'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?>
+                                        <span class="badge bg-secondary ms-2"><?= t('role_' . $promotion['role']) ?></span>
+                                        <?php if ($promotion['status'] !== 'active'): ?>
+                                            <span class="badge bg-warning text-dark ms-1"><?= t('pending_approval') ?></span>
+                                        <?php endif; ?>
+                                    </span>
+                                    <?php if ($promotion['status'] === 'active'): ?>
+                                        <a class="btn btn-outline-primary btn-sm" href="student.php?promotion=<?= htmlspecialchars(urlencode((string) $promotion['id']), ENT_QUOTES, 'UTF-8') ?>"><?= t('open_promotion') ?></a>
+                                    <?php endif; ?>
+                                </li>
+                            <?php endforeach; ?>
+                        </ul>
+                    <?php endif; ?>
+                    <a class="btn btn-outline-secondary btn-sm" href="discover.php"><?= t('hub') ?></a>
                 </div>
             </div>
 
-            <!-- Create promotion -->
-            <?php if (!$user['promotion_id']): ?>
-                <div class="card shadow-sm border-primary mb-4">
-                    <div class="card-header bg-primary text-white fw-bold">
-                        <?= t('request_promotion') ?>
-                    </div>
-                    <div class="card-body">
-                        <?php if ($error): ?><div class="alert alert-danger"><?= $error ?></div><?php endif; ?>
-                        <p><?= t('request_promotion_help') ?></p>
-                        <form method="POST">
-                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                            <input type="hidden" name="action" value="request_promo">
-                            <div class="mb-3">
-                                <label class="form-label"><?= t('promotion_name') ?></label>
-                                <input type="text" class="form-control" name="promo_name" placeholder="<?= t('promotion_placeholder') ?>" required>
-                            </div>
-                            <button type="submit" class="btn btn-primary"><?= t('submit_request') ?></button>
-                        </form>
-                    </div>
-                </div>
-            <?php endif; ?>
         </div>
     </div>
     <div class="row justify-content-center">
