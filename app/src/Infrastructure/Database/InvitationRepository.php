@@ -19,6 +19,28 @@ final class InvitationRepository extends DatabaseRepository
         return $stmt->execute([InputSanitizer::sanitize($token)]);
     }
 
+    /**
+     * Why an address cannot be invited to a promotion, or null if it can: only the students of the promotion's
+     * university can be invited, so the address's domain must be listed by that university.
+     *
+     * @return 'invalid_email_domain'|'invite_other_university'|null 'invalid_email_domain' if the domain belongs
+     *         to no university (or the promotion does not exist), 'invite_other_university' if it belongs to another one
+     */
+    public function inviteeRefusal(string $email, string $promotionId): ?string
+    {
+        $inviteeUniversity = (new UniversityRepository($this->connection()))->findByEmail($email);
+        if ($inviteeUniversity === null) {
+            return 'invalid_email_domain';
+        }
+        $stmt = $this->connection()->prepare('SELECT university_id FROM promotions WHERE id = ?');
+        $stmt->execute([$promotionId]);
+        $promotionUniversity = $stmt->fetchColumn();
+        if ($promotionUniversity === false) {
+            return 'invalid_email_domain';
+        }
+        return $inviteeUniversity['id'] === $promotionUniversity ? null : 'invite_other_university';
+    }
+
     public function checkIfEmailIsAlreadyInvited(string $email, string $promotion_id): bool
     {
         $stmt = $this->connection()->prepare("SELECT COUNT(*) FROM invitations WHERE email = ? AND promotion_id = ?");

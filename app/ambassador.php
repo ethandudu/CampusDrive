@@ -2,7 +2,6 @@
 use CampusDrive\Infrastructure\Database\FileRepository;
 use CampusDrive\Infrastructure\Database\InvitationRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
-use CampusDrive\Infrastructure\Database\UniversityRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 
 require_once 'utils/db.php';
@@ -84,16 +83,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // Handle invitation generation
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['invite_email'])) {
     $_POST['invite_email'] = strtolower(trim($_POST['invite_email']));
-    // Only the students of the promotion's university can be invited: their email domain must be listed
-    // by that university (admin_universities.php).
-    $inviteeUniversity = (new UniversityRepository())->findByEmail($_POST['invite_email']);
-    if ($inviteeUniversity === null) {
-        header('Location: ambassador.php?error=invalid_email_domain');
-        exit;
-    }
-    $invitingPromotion = $promotionRepository->getPromotionDetails($_SESSION['promotion_id']);
-    if ($invitingPromotion === null || $inviteeUniversity['id'] !== $invitingPromotion['university_id']) {
-        header('Location: ambassador.php?error=invite_other_university');
+    // Only the students of the promotion's university can be invited.
+    $inviteeRefusal = $invitationRepository->inviteeRefusal($_POST['invite_email'], (string) $_SESSION['promotion_id']);
+    if ($inviteeRefusal !== null) {
+        header('Location: ambassador.php?error=' . $inviteeRefusal);
         exit;
     }
 
