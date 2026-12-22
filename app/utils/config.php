@@ -38,7 +38,6 @@ define('APP_BASE_URL', $campusDriveEnv('APP_BASE_URL', 'https://campusdrive.fr')
 
 // Utils
 define('UNIVERSITY_EMAIL_DOMAINS', $campusDriveList($campusDriveEnv('UNIVERSITY_EMAIL_DOMAINS', '')));
-define('admin_email', $campusDriveEnv('ADMIN_EMAIL', ''));
 
 // S3 configuration
 if ($campusDriveEnv('S3_ENDPOINT', '') !== '') {
