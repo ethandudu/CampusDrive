@@ -11,25 +11,30 @@ $promotionRepository = new PromotionRepository();
 $fileRepository = new FileRepository();
 $invitationRepository = new InvitationRepository();
 require_once 'utils/session.php';
+require_once 'utils/access.php';
 require_once 'utils/i18n.php';
 require_once 'utils/mail.php';
 require_once 'utils/emailTemplates/invitation.php';
 require_once 'utils/emailTemplates/file_approved.php';
 require_once 'utils/emailTemplates/file_rejected.php';
 
-if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'ambassador') {
+if (!isset($_SESSION['user_id'])) {
     header('Location: login.php');
     exit;
 }
 
+// The promotion comes from the request, never from the session: ?promotion= for the page and its JSON
+// requests, the hidden promotion_id field of every form. The user must be one of its ambassadors.
+$requestedPromotion = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' ? ($_POST['promotion_id'] ?? null) : ($_GET['promotion'] ?? null);
+if ($requestedPromotion === null) {
+    header('Location: ' . userHomePage((string) $_SESSION['user_id'], (string) $_SESSION['role']));
+    exit;
+}
+$promotionId = (string) requirePromotionAmbassador($requestedPromotion)['promotion']['id'];
+$promotionQuery = '?promotion=' . urlencode($promotionId);
+
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-}
-
-$promotionStatus = $promotionRepository->getPromotionStatus($_SESSION['promotion_id']);
-if ($promotionStatus == 'pending' || $promotionStatus == null) {
-    header('Location: settings.php?error=promotion_inactive');
-    exit;
 }
 
 $success = '';
@@ -51,7 +56,7 @@ if (isset($_GET['folderId'])) {
     $folderId = ($_GET['folderId']) && $_GET['folderId'] !== 'null' && $_GET['folderId'] !== ''
         ? $_GET['folderId']
         : null;
-    $folderDetails = $fileRepository->getPromotionFolderFiles($folderId, $_SESSION['promotion_id']);
+    $folderDetails = $fileRepository->getPromotionFolderFiles($folderId, $promotionId);
 
     header('Content-Type: application/json');
     echo json_encode($folderDetails);
@@ -69,14 +74,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['announcement_text'])) {
     $announcement_text = trim($_POST['announcement_text']);
     $announcement_enabled = isset($_POST['announcement_enabled']) && $_POST['announcement_enabled'] === '1';
-    $stmt = $promotionRepository->updateAnnouncement($_SESSION['promotion_id'], $announcement_text, $announcement_enabled);
+    $stmt = $promotionRepository->updateAnnouncement($promotionId, $announcement_text, $announcement_enabled);
 }
 
 // Handle invitation deletion
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete' && isset($_POST['invitation_id'])) {
     $invitation_id = htmlspecialchars($_POST['invitation_id']);
-    $invitationRepository->deleteInvitation($invitation_id, $_SESSION['promotion_id']);
-    header('Location: ambassador.php?success=invitation_deleted');
+    $invitationRepository->deleteInvitation($invitation_id, $promotionId);
+    header('Location: ambassador.php' . $promotionQuery . '&success=invitation_deleted');
     exit;
 }
 
@@ -84,24 +89,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['invite_email'])) {
     $_POST['invite_email'] = strtolower(trim($_POST['invite_email']));
     // Only the students of the promotion's university can be invited.
-    $inviteeRefusal = $invitationRepository->inviteeRefusal($_POST['invite_email'], (string) $_SESSION['promotion_id']);
+    $inviteeRefusal = $invitationRepository->inviteeRefusal($_POST['invite_email'], $promotionId);
     if ($inviteeRefusal !== null) {
-        header('Location: ambassador.php?error=' . $inviteeRefusal);
+        header('Location: ambassador.php' . $promotionQuery . '&error=' . $inviteeRefusal);
         exit;
     }
 
-    if ($invitationRepository->checkIfEmailIsAlreadyInvited($_POST['invite_email'], $_SESSION['promotion_id'])) {
-        header('Location: ambassador.php?error=email_already_invited');
+    if ($invitationRepository->checkIfEmailIsAlreadyInvited($_POST['invite_email'], $promotionId)) {
+        header('Location: ambassador.php' . $promotionQuery . '&error=email_already_invited');
         exit;
     }
     $token = bin2hex(random_bytes(32));
 
-    $invitationRepository->createInvitation($_POST['invite_email'], $_SESSION['promotion_id'], $token);
-    $promotionForInvite = $promotionRepository->getPromotionDetails($_SESSION['promotion_id']);
+    $invitationRepository->createInvitation($_POST['invite_email'], $promotionId, $token);
+    $promotionForInvite = $promotionRepository->getPromotionDetails($promotionId);
     $registerLink = rtrim(APP_BASE_URL, '/') . '/register.php?token=' . urlencode($token);
     $invitationEmail = invitationEmailTemplate($promotionForInvite['name'] ?? '', $registerLink);
     new Mailer()->sendMail($_POST['invite_email'], $invitationEmail['subject'], $invitationEmail['body']);
-    header('Location: ambassador.php?success=invitation_sent');
+    header('Location: ambassador.php' . $promotionQuery . '&success=invitation_sent');
     exit;
 }
 
@@ -113,35 +118,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         : null;
     if (!empty($folder_name)) {
         try {
-            $fileRepository->createFolder($_SESSION['promotion_id'], $parent_id, $folder_name);
+            $fileRepository->createFolder($promotionId, $parent_id, $folder_name);
         } catch (RuntimeException) {
             // Unknown parent folder, or one belonging to another promotion.
-            header('Location: ambassador.php?error=folder_creation_failed');
+            header('Location: ambassador.php' . $promotionQuery . '&error=folder_creation_failed');
             exit;
         }
     }
-    header('Location: ambassador.php?success=folder_created');
+    header('Location: ambassador.php' . $promotionQuery . '&success=folder_created');
     exit;
 }
 
 // Delete folder
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_folder') {
     $folder_id = $_POST['element_id'];
-    $fileRepository->deletePromotionFolder($_SESSION['promotion_id'], $folder_id);
+    $fileRepository->deletePromotionFolder($promotionId, $folder_id);
 }
 
 // Delete file
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_file') {
     $file_id = (string) $_POST['element_id'];
-    $fileRepository->rejectPromotionFile($_SESSION['promotion_id'], $file_id);
+    $fileRepository->rejectPromotionFile($promotionId, $file_id);
 }
 
 // Rename an approved file in this ambassador's promotion.
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'rename_file') {
     $file_id = isset($_POST['element_id']) && is_string($_POST['element_id']) ? $_POST['element_id'] : '';
     $original_name = isset($_POST['original_name']) && is_string($_POST['original_name']) ? $_POST['original_name'] : '';
-    if ($file_id !== '' && $promotionRepository->renamePromotionFile($file_id, $_SESSION['promotion_id'], $original_name)) {
-        header('Location: ambassador.php?success=file_renamed');
+    if ($file_id !== '' && $promotionRepository->renamePromotionFile($file_id, $promotionId, $original_name)) {
+        header('Location: ambassador.php' . $promotionQuery . '&success=file_renamed');
         exit;
     }
     $error = t('generic_error');
@@ -150,18 +155,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // Validation or rejection of files
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['file_action'])) {
     $file_id = (string) $_POST['file_id'];
-    $file = $fileRepository->getFile($_SESSION['promotion_id'], $file_id);
-    if ($file && $file['promotion_id'] == $_SESSION['promotion_id']) {
+    $file = $fileRepository->getFile($promotionId, $file_id);
+    if ($file && $file['promotion_id'] == $promotionId) {
         $uploader = $file ? $userRepository->getUserDetails((string) $file['user_id']) : null;
 
         if ($_POST['file_action'] === 'approve') {
-            $fileRepository->approvePromotionFile($_SESSION['promotion_id'], $file_id);
+            $fileRepository->approvePromotionFile($promotionId, $file_id);
             if ($uploader && !empty($uploader['email'])) {
                 $fileApprovedEmail = fileApprovedEmailTemplate($file['original_name']);
                 (new Mailer())->sendMail($uploader['email'], $fileApprovedEmail['subject'], $fileApprovedEmail['body']);
             }
         } elseif ($_POST['file_action'] === 'reject') {
-            $fileRepository->rejectPromotionFile($_SESSION['promotion_id'], $file_id);
+            $fileRepository->rejectPromotionFile($promotionId, $file_id);
             if ($uploader && !empty($uploader['email'])) {
                 $fileRejectedEmail = fileRejectedEmailTemplate($file['original_name']);
                 (new Mailer())->sendMail($uploader['email'], $fileRejectedEmail['subject'], $fileRejectedEmail['body']);
@@ -172,9 +177,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['file_action'])) {
     }
 }
 
-$pending_files = $fileRepository->getPromotionPendingFiles($_SESSION['promotion_id']);
-$promo = $promotionRepository->getPromotionDetails($_SESSION['promotion_id']);
-$invitations = $invitationRepository->getPromotionInvitations($_SESSION['promotion_id']);
+$pending_files = $fileRepository->getPromotionPendingFiles($promotionId);
+$promo = $promotionRepository->getPromotionDetails($promotionId);
+$invitations = $invitationRepository->getPromotionInvitations($promotionId);
 
 ?>
 <!DOCTYPE html>
@@ -191,8 +196,9 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
         <span class="navbar-brand mb-0 h1"><?= t('ambassador_area') ?> (<?= htmlspecialchars($promo['name']) ?>)</span>
         <img src="assets/img/campusdrivewhite.webp" alt="Logo" class="img-fluid" style="max-height: 50px;">
         <div>
-            <a href="student.php" class="btn btn-outline-light btn-sm me-2"><?= t('home') ?></a>
-            <a href="ambassador.php" class="btn btn-light btn-sm me-2"><?= t('ambassador_area') ?></a>
+            <a href="student.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" class="btn btn-outline-light btn-sm me-2"><?= t('home') ?></a>
+            <a href="ambassador.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" class="btn btn-light btn-sm me-2"><?= t('ambassador_area') ?></a>
+            <a href="discover.php" class="btn btn-outline-light btn-sm me-2"><?= t('hub') ?></a>
             <a href="settings.php" class="btn btn-outline-light btn-sm me-2"><?= t('settings') ?></a>
             <form method="POST" action="logout.php" class="d-inline">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
@@ -215,6 +221,7 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
                         <div class="alert alert-danger py-2"><?= $error ?></div>
                     <?php endif; ?>
                     <form method="POST">
+                        <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
                         <div class="mb-3">
                             <label class="form-label"><?= t('student_email') ?></label>
                             <input type="email" class="form-control" name="invite_email" required>
@@ -258,6 +265,7 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
                                         <td data-sort-value="<?= strtotime($inv['created_at']) ?>"><?= date('d/m/Y H:i', strtotime($inv['created_at'])) ?></td>
                                         <td>
                                             <form method="POST" class="d-inline">
+                                                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
                                                 <input type="hidden" name="invitation_id" value="<?= $inv['id'] ?>">
                                                 <?php if (!$inv['is_used']): ?>
                                                     <button type="submit" name="action" value="delete" class="btn btn-sm btn-danger" onclick="return confirm('<?= t('delete_confirmation') ?>');"><?= t('delete') ?></button>
@@ -308,6 +316,7 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
                                             <td class="align-middle">
                                                 <a href="view.php?id=<?= $pf['id'] ?>" target="_blank" class="btn btn-sm btn-outline-info me-2"><?= t('preview') ?></a>
                                                 <form method="POST" class="d-inline">
+                                                    <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
                                                     <input type="hidden" name="file_id" value="<?= $pf['id'] ?>">
                                                     <button type="submit" name="file_action" value="approve" class="btn btn-sm btn-success"><?= t('approve') ?></button>
                                                     <button type="submit" name="file_action" value="reject" class="btn btn-sm btn-danger"><?= t('reject') ?></button>
@@ -333,10 +342,11 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
                     <div id="collapseAnnouncement" class="accordion-collapse collapse">
                         <div class="accordion-body p-0">
                             <?php
-                            $announcement = $promotionRepository->getAnnouncementDetails($_SESSION['promotion_id']);
+                            $announcement = $promotionRepository->getAnnouncementDetails($promotionId);
                             ?>
 
                             <form method="post">
+                                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
                                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                                 <div class="mb-3">
                                     <label for="announcementText" class="form-label"><?= t('announcement_text') ?></label>
@@ -382,6 +392,7 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
     <div class="modal-dialog">
         <div class="modal-content">
             <form id="createFolderForm" method="POST">
+                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
                 <div class="modal-header">
                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                     <h5 class="modal-title" id="createFolderModalLabel"><?= t('new_folder') ?></h5>
@@ -407,6 +418,7 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
     <div class="modal-dialog">
         <div class="modal-content">
             <form id="deleteForm" method="POST">
+                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
                 <div class="modal-header">
                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                     <h5 class="modal-title" id="deleteModalLabel"><?= t('delete_item') ?></h5>
@@ -429,6 +441,7 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
     <div class="modal-dialog">
         <div class="modal-content">
             <form id="renameFileForm" method="POST">
+                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
                 <div class="modal-header">
                     <h5 class="modal-title" id="renameFileModalLabel"><?= t('rename_file') ?></h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= t('cancel') ?>"></button>
@@ -452,6 +465,7 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
 <script src="assets/js/table-sort.js"></script>
 <script>
     const locale = <?= json_encode(locale()) ?>;
+    const promotionId = <?= json_encode($promotionId, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const labels = <?= json_encode([
         'back' => t('back'),
         'delete' => t('delete'),
@@ -478,7 +492,7 @@ $invitations = $invitationRepository->getPromotionInvitations($_SESSION['promoti
     };
 
     function openFolder(folderId) {
-        fetch(`ambassador.php?folderId=${encodeURIComponent(folderId)}`)
+        fetch(`ambassador.php?promotion=${encodeURIComponent(promotionId)}&folderId=${encodeURIComponent(folderId)}`)
             .then(response => response.json())
             .then(data => {
                 const rows = [];

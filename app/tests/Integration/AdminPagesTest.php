@@ -529,4 +529,71 @@ final class AdminPagesTest extends TestCase
             $this->db->prepare('DELETE FROM promotions WHERE id IN (?, ?)')->execute([$foreignId, $pendingId]);
         }
     }
+
+    public function testAmbassadorAreaActsOnThePromotionOfTheRequest(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        $university = TestUniversity::forDomain($this->db);
+        $suffix = bin2hex(random_bytes(4));
+        $otherUniversity = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare('INSERT INTO universities (id, name, domains) VALUES (?, ?, ?)')
+            ->execute([$otherUniversity, "Ambassador other {$suffix}", "etu.other-{$suffix}.fr"]);
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->otherPromotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $promotion = $this->db->prepare('INSERT INTO promotions (id, name, status, university_id) VALUES (?, ?, ?, ?)');
+        $promotion->execute([$this->promotionId, 'Ambassador A', 'active', $university]);
+        $promotion->execute([$this->otherPromotionId, 'Member B', 'active', $university]);
+        $member = $this->db->prepare('INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, ?)');
+        $member->execute([$this->promotionId, $userId, 'ambassador']);
+        $member->execute([$this->otherPromotionId, $userId, 'member']);
+        $folders = $this->db->prepare('SELECT name FROM folders WHERE promotion_id = ?');
+
+        try {
+            $this->login($email);
+            [$headers] = $this->request('ambassador.php');
+            $this->assertContains('Location: student.php?promotion=' . urlencode($this->promotionId), $headers);
+
+            [, $page] = $this->request('ambassador.php?promotion=' . $this->promotionId);
+            $this->assertStringContainsString('Ambassador A', $page);
+            // Every form of the page carries the promotion (the per-file and per-invitation forms are absent: none yet).
+            $this->assertSame(5, substr_count($page, 'name="promotion_id" value="' . $this->promotionId . '"'));
+            $this->assertSame(6, preg_match_all('/<form\\b[^>]*method="post"/i', $page), 'the 5 forms and the logout form');
+            preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+            $csrf = $match[1];
+
+            // Member, not ambassador, of B: sent to B's student area, nothing created.
+            [$headers] = $this->request('ambassador.php?promotion=' . $this->otherPromotionId);
+            $this->assertContains('Location: student.php?promotion=' . urlencode($this->otherPromotionId), $headers);
+            [$headers] = $this->request('ambassador.php?promotion=' . $this->promotionId, [
+                'csrf_token' => $csrf, 'promotion_id' => $this->otherPromotionId, 'action' => 'create_folder', 'folder_name' => 'Intruder',
+            ]);
+            $this->assertContains('Location: student.php?promotion=' . urlencode($this->otherPromotionId), $headers);
+            $folders->execute([$this->otherPromotionId]);
+            $this->assertSame([], $folders->fetchAll(PDO::FETCH_COLUMN));
+
+            [$headers] = $this->request('ambassador.php', [
+                'csrf_token' => $csrf, 'promotion_id' => $this->promotionId, 'action' => 'create_folder', 'folder_name' => 'Course notes',
+            ]);
+            $this->assertContains('Location: ambassador.php?promotion=' . urlencode($this->promotionId) . '&success=folder_created', $headers);
+            $folders->execute([$this->promotionId]);
+            $this->assertSame(['Course notes'], $folders->fetchAll(PDO::FETCH_COLUMN));
+
+            // Invitations: only students of the promotion's university.
+            [$headers] = $this->request('ambassador.php', [
+                'csrf_token' => $csrf, 'promotion_id' => $this->promotionId, 'invite_email' => "jane@etu.other-{$suffix}.fr",
+            ]);
+            $this->assertContains('Location: ambassador.php?promotion=' . urlencode($this->promotionId) . '&error=invite_other_university', $headers);
+            [$headers] = $this->request('ambassador.php', [
+                'csrf_token' => $csrf, 'promotion_id' => $this->promotionId, 'invite_email' => "jane@unknown-{$suffix}.fr",
+            ]);
+            $this->assertContains('Location: ambassador.php?promotion=' . urlencode($this->promotionId) . '&error=invalid_email_domain', $headers);
+            $count = $this->db->prepare('SELECT COUNT(*) FROM invitations WHERE promotion_id = ?');
+            $count->execute([$this->promotionId]);
+            $this->assertSame(0, (int) $count->fetchColumn());
+            [, $page] = $this->request('ambassador.php?promotion=' . $this->promotionId . '&error=invite_other_university');
+            $this->assertStringContainsString('Seuls les étudiants de l’université de la promotion', $page);
+        } finally {
+            $this->db->prepare('DELETE FROM universities WHERE id = ?')->execute([$otherUniversity]);
+        }
+    }
 }
