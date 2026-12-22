@@ -244,4 +244,83 @@ final class AdminPagesTest extends TestCase
             }
         }
     }
+
+    public function testUniversityManagement(): void
+    {
+        [, $adminEmail] = $this->createUser('admin');
+        [, $studentEmail] = $this->createUser('student');
+        $suffix = bin2hex(random_bytes(4));
+        $name = "<b>HTTP university {$suffix}</b>";
+        $domain = "etu.http-{$suffix}.fr";
+        $select = $this->db->prepare('SELECT id, name, domains FROM universities WHERE name LIKE ?');
+        $find = function () use ($select, $suffix): array|false {
+            $select->execute(["%HTTP university {$suffix}%"]);
+            return $select->fetch();
+        };
+
+        try {
+            [$headers] = $this->request('admin_universities.php');
+            $this->assertContains('Location: login.php', $headers);
+            $this->login($studentEmail);
+            [$headers] = $this->request('admin_universities.php', ['action' => 'create', 'name' => $name, 'domains' => $domain]);
+            $this->assertContains('Location: login.php', $headers);
+            $this->assertFalse($find());
+
+            $this->cookie = '';
+            $this->login($adminEmail);
+            [$headers] = $this->request('admin_universities.php', ['action' => 'create', 'name' => $name, 'domains' => $domain]);
+            $this->assertStringContainsString('400', $headers[0]);
+            $this->assertFalse($find());
+
+            [, $page] = $this->request('admin_universities.php');
+            preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+            $this->assertNotEmpty($match[1] ?? null);
+            $csrf = $match[1];
+
+            [, $body] = $this->request('admin_universities.php', ['csrf_token' => $csrf, 'action' => 'create', 'name' => $name, 'domains' => 'not a domain']);
+            $this->assertStringContainsString('n’est pas un nom de domaine valide', $body);
+            $this->assertFalse($find());
+
+            [$headers] = $this->request('admin_universities.php', ['csrf_token' => $csrf, 'action' => 'create', 'name' => $name, 'domains' => strtoupper($domain)]);
+            $this->assertContains('Location: admin_universities.php?success=admin_university_created', $headers);
+            $university = $find();
+            $this->assertSame($domain, $university['domains']);
+            $id = $university['id'];
+
+            [, $page] = $this->request('admin_universities.php');
+            $this->assertStringContainsString(htmlspecialchars($name, ENT_QUOTES, 'UTF-8'), $page);
+            $this->assertStringNotContainsString($name, $page);
+            $this->assertStringContainsString('id="edit-modal-' . $id . '"', $page);
+            $this->assertStringContainsString('id="delete-modal-' . $id . '"', $page);
+
+            [$headers] = $this->request('admin_universities.php', [
+                'csrf_token' => $csrf, 'action' => 'update', 'university_id' => $id,
+                'name' => "HTTP university {$suffix}", 'domains' => "{$domain}\nstaff.http-{$suffix}.fr",
+            ]);
+            $this->assertContains('Location: admin_universities.php?success=admin_updated', $headers);
+            $this->assertSame("{$domain},staff.http-{$suffix}.fr", $find()['domains']);
+
+            $promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+            $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'University page test', 'active', ?)")
+                ->execute([$promotionId, $id]);
+            $this->promotionId = $promotionId;
+            [, $page] = $this->request('admin_universities.php');
+            $this->assertStringNotContainsString('id="delete-modal-' . $id . '"', $page);
+            [, $body] = $this->request('admin_universities.php', ['csrf_token' => $csrf, 'action' => 'delete', 'university_id' => $id]);
+            $this->assertStringContainsString('elle ne peut pas être supprimée', $body);
+            $this->assertNotFalse($find());
+
+            $this->db->prepare('DELETE FROM promotions WHERE id = ?')->execute([$promotionId]);
+            $this->promotionId = null;
+            [$headers] = $this->request('admin_universities.php', ['csrf_token' => $csrf, 'action' => 'delete', 'university_id' => $id]);
+            $this->assertContains('Location: admin_universities.php?success=admin_university_deleted', $headers);
+            $this->assertFalse($find());
+        } finally {
+            if ($this->promotionId !== null) {
+                $this->db->prepare('DELETE FROM promotions WHERE id = ?')->execute([$this->promotionId]);
+                $this->promotionId = null;
+            }
+            $this->db->prepare('DELETE FROM universities WHERE name LIKE ?')->execute(["%HTTP university {$suffix}%"]);
+        }
+    }
 }
