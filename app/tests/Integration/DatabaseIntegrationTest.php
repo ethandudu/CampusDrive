@@ -5,6 +5,7 @@ namespace Tests\Integration;
 use PHPUnit\Framework\TestCase;
 use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\FileRepository;
+use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Session\SessionPolicy;
@@ -147,6 +148,42 @@ final class DatabaseIntegrationTest extends TestCase
             $this->assertSame('invite', $details['join_policy']);
         } finally {
             $this->promotions->deletePendingPromotion($promotionId);
+        }
+    }
+
+    public function testTheCreatorBecomesAmbassadorAndCanOnlyHaveOnePendingRequest(): void
+    {
+        $email = 'requester_' . bin2hex(random_bytes(4)) . '@example.com';
+        $userId = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), emailVerified: true)['id'];
+        $_SESSION['user_id'] = $userId;
+        $memberships = new MembershipRepository(DatabaseConnection::getConnection());
+
+        $promotionId = $this->promotions->requestPromotion('  Requested promotion  ');
+        try {
+            $this->assertSame('Requested promotion', $this->promotions->getPromotionDetails($promotionId)['name']);
+            $this->assertTrue($memberships->isAmbassador($promotionId, $userId));
+            $this->assertSame($promotionId, $this->promotions->getPendingRequest($userId)['id']);
+            try {
+                $this->promotions->requestPromotion('Another one');
+                $this->fail('A second pending request was accepted.');
+            } catch (\InvalidArgumentException $e) {
+                $this->assertSame('promotion_request_pending', $e->getMessage());
+            }
+
+            $this->promotions->updatePromotionStatus($promotionId, 'active');
+            $this->assertNull($this->promotions->getPendingRequest($userId));
+            $second = $this->promotions->requestPromotion('Another one');
+            $this->promotions->deletePendingPromotion($second);
+        } finally {
+            DatabaseConnection::getConnection()->prepare('DELETE FROM promotions WHERE id = ?')->execute([$promotionId]);
+        }
+        foreach (['', '   ', str_repeat('a', 256)] as $name) {
+            try {
+                $this->promotions->requestPromotion($name);
+                $this->fail('Invalid name accepted.');
+            } catch (\InvalidArgumentException $e) {
+                $this->assertSame('admin_invalid_promotion_name', $e->getMessage());
+            }
         }
     }
 

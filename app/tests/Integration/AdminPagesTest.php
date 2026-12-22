@@ -357,4 +357,56 @@ final class AdminPagesTest extends TestCase
             $this->assertContains($location, $headers, $email);
         }
     }
+
+    public function testHubListsPromotionsAndTakesOnePromotionRequest(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        $name = '<i>Hub request ' . bin2hex(random_bytes(4)) . '</i>';
+        try {
+            [$headers] = $this->request('discover.php');
+            $this->assertContains('Location: login.php', $headers);
+
+            $this->login($email);
+            [, $page] = $this->request('discover.php');
+            $this->assertStringContainsString('id="my-promotions"', $page);
+            $this->assertStringContainsString('name="promo_name"', $page);
+            preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+            $csrf = $match[1];
+
+            [$headers] = $this->request('discover.php', ['action' => 'request_promotion', 'promo_name' => $name]);
+            $this->assertStringContainsString('400', $headers[0]);
+
+            [$headers] = $this->request('discover.php', ['csrf_token' => $csrf, 'action' => 'request_promotion', 'promo_name' => '   ']);
+            $this->assertStringContainsString('200', $headers[0]);
+            $count = $this->db->prepare('SELECT COUNT(*) FROM promotions WHERE created_by = ?');
+            $count->execute([$userId]);
+            $this->assertSame(0, (int) $count->fetchColumn());
+
+            [$headers] = $this->request('discover.php', ['csrf_token' => $csrf, 'action' => 'request_promotion', 'promo_name' => $name]);
+            $this->assertContains('Location: discover.php?success=promo_created', $headers);
+            $stmt = $this->db->prepare(
+                "SELECT p.status, m.role FROM promotions p JOIN promotion_members m ON m.promotion_id = p.id AND m.user_id = p.created_by WHERE p.created_by = ?"
+            );
+            $stmt->execute([$userId]);
+            $this->assertSame(['status' => 'pending', 'role' => 'ambassador'], $stmt->fetch());
+
+            [, $page] = $this->request('discover.php');
+            $this->assertStringContainsString('attend la validation', $page);
+            $this->assertStringNotContainsString('name="promo_name"', $page);
+            $this->assertStringContainsString('&lt;i&gt;Hub request', $page);
+            $this->assertStringNotContainsString($name, $page);
+
+            [, $body] = $this->request('discover.php', ['csrf_token' => $csrf, 'action' => 'request_promotion', 'promo_name' => 'Second request']);
+            $this->assertStringContainsString('déjà une demande de promotion en attente', $body);
+            $count->execute([$userId]);
+            $this->assertSame(1, (int) $count->fetchColumn());
+
+            [, $page] = $this->request('discover.php?error=<script>');
+            $this->assertStringNotContainsString('<script>', $page);
+            [, $page] = $this->request('discover.php?error=promotion_inactive');
+            $this->assertStringContainsString('pas encore validé', $page);
+        } finally {
+            $this->db->prepare('DELETE FROM promotions WHERE created_by = ?')->execute([$userId]);
+        }
+    }
 }

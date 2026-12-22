@@ -12,7 +12,7 @@ use RuntimeException;
 final class PromotionRepository extends DatabaseRepository
 {
     /**
-     * Creates a pending promotion for the signed-in user.
+     * Creates a pending promotion for the signed-in user, who becomes its ambassador (promotion_members).
      *
      * Without $universityId, the promotion belongs to the university of the creator's email domain.
      *
@@ -20,23 +20,67 @@ final class PromotionRepository extends DatabaseRepository
      */
     public function createPromotion(string $name, ?string $universityId = null): string
     {
-        $creatorId = $_SESSION['user_id'];
+        $creatorId = (string) $_SESSION['user_id'];
         if ($universityId === null) {
-            $university = (new UniversityRepository($this->connection()))->findForUser((string) $creatorId);
+            $university = (new UniversityRepository($this->connection()))->findForUser($creatorId);
             if ($university === null) {
                 throw new InvalidArgumentException('promotion_university_unknown');
             }
             $universityId = $university['id'];
         }
 
-        $promotionId = $this->connection()->query('SELECT UUID()')->fetchColumn();
+        $connection = $this->connection();
+        $promotionId = $connection->query('SELECT UUID()')->fetchColumn();
         if (!is_string($promotionId)) {
             throw new RuntimeException('Could not generate a promotion UUID.');
         }
 
-        $stmt = $this->connection()->prepare("INSERT INTO promotions (id, name, status, university_id, created_by) VALUES (?, ?, 'pending', ?, ?)");
-        $stmt->execute([$promotionId, InputSanitizer::sanitize($name), $universityId, $creatorId]);
+        $ownTransaction = !$connection->inTransaction();
+        if ($ownTransaction) {
+            $connection->beginTransaction();
+        }
+        try {
+            $stmt = $connection->prepare("INSERT INTO promotions (id, name, status, university_id, created_by) VALUES (?, ?, 'pending', ?, ?)");
+            $stmt->execute([$promotionId, InputSanitizer::sanitize($name), $universityId, $creatorId]);
+            (new MembershipRepository($connection))->addMember($promotionId, $creatorId, MembershipRepository::ROLE_AMBASSADOR);
+            if ($ownTransaction) {
+                $connection->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownTransaction) {
+                $connection->rollBack();
+            }
+            throw $e;
+        }
         return $promotionId;
+    }
+
+    /**
+     * A user's request for a new promotion, from the hub: one pending request at a time.
+     *
+     * @throws InvalidArgumentException 'admin_invalid_promotion_name', 'promotion_request_pending' or
+     *                                   'promotion_university_unknown'
+     */
+    public function requestPromotion(string $name): string
+    {
+        $name = trim($name);
+        if ($name === '' || mb_strlen($name, 'UTF-8') > 255) {
+            throw new InvalidArgumentException('admin_invalid_promotion_name');
+        }
+        if ($this->getPendingRequest((string) $_SESSION['user_id']) !== null) {
+            throw new InvalidArgumentException('promotion_request_pending');
+        }
+        return $this->createPromotion($name);
+    }
+
+    /**
+     * The promotion a user asked for that is still waiting for approval, if any.
+     */
+    public function getPendingRequest(string $userId): ?array
+    {
+        $stmt = $this->connection()->prepare("SELECT * FROM promotions WHERE created_by = ? AND status = 'pending' ORDER BY created_at LIMIT 1");
+        $stmt->execute([$userId]);
+        return $stmt->fetch() ?: null;
     }
 
     public function updatePromotionStatus(string $promotion_id, string $status): bool
