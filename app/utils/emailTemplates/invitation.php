@@ -17,7 +17,7 @@ function invitationEmailTemplate(string $promotionName, string $registerLink): a
     $bodyFr = <<<HTML
 <h2 style="margin-top:0;color:#0d6efd;">Vous êtes invité(e) sur CampusDrive</h2>
 <p>Bonjour,</p>
-<p>Le parrain de la promotion <strong>{$safePromotion}</strong> vous invite à rejoindre son espace CampusDrive.</p>
+<p>L’ambassadeur de la promotion <strong>{$safePromotion}</strong> vous invite à rejoindre son espace CampusDrive.</p>
 <p>Cliquez sur le lien ci-dessous pour créer votre compte :</p>
 <p style="text-align:center;margin:24px 0;">
 <a href="{$safeLink}" style="background-color:#0d6efd;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:6px;display:inline-block;">Créer mon compte</a>

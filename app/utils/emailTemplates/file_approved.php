@@ -15,7 +15,7 @@ function fileApprovedEmailTemplate(string $fileName): array
     $bodyFr = <<<HTML
 <h2 style="margin-top:0;color:#198754;">Fichier validé</h2>
 <p>Bonjour,</p>
-<p>Bonne nouvelle : votre fichier <strong>{$safeName}</strong> a été validé par le parrain de votre promotion.</p>
+<p>Bonne nouvelle : votre fichier <strong>{$safeName}</strong> a été validé par l’ambassadeur de votre promotion.</p>
 <p>Il est désormais visible par l'ensemble de la promotion.</p>
 HTML;
 

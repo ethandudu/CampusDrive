@@ -87,7 +87,7 @@ $copy = locale() === 'en'
         'feature_one_title' => 'Un espace par promotion',
         'feature_one' => 'Retrouvez tous les documents de votre promotion dans une arborescence facile à parcourir.',
         'feature_two_title' => 'Partage contrôlé',
-        'feature_two' => 'Les fichiers envoyés sont analysés par l’antivirus ClamAV, puis vérifiés par le parrain avant d’être visibles par le groupe.',
+        'feature_two' => 'Les fichiers envoyés sont analysés par l’antivirus ClamAV, puis vérifiés par l’ambassadeur avant d’être visibles par le groupe.',
         'feature_three_title' => 'Gratuit par nature',
         'feature_three' => 'CampusDrive est gratuit : pas de publicité intrusive, pas de frais cachés, pas d’abonnement.',
         'cta_heading' => 'Prêt à mieux partager ?',

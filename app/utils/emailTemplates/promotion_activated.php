@@ -17,7 +17,7 @@ function promotionActivatedEmailTemplate(string $promotionName): array
 <h2 style="margin-top:0;color:#198754;">Espace de promotion activé</h2>
 <p>Bonjour,</p>
 <p>Votre demande d'ouverture de l'espace <strong>{$safePromotion}</strong> a été validée par l'administration.</p>
-<p>Vous êtes désormais le parrain de cette promotion et pouvez inviter vos camarades et gérer les documents partagés.</p>
+<p>Vous êtes désormais l’ambassadeur de cette promotion et pouvez inviter vos camarades et gérer les documents partagés.</p>
 HTML;
 
     $bodyEn = <<<HTML

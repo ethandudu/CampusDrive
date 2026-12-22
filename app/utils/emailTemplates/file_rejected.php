@@ -15,7 +15,7 @@ function fileRejectedEmailTemplate(string $fileName): array
     $bodyFr = <<<HTML
 <h2 style="margin-top:0;color:#dc3545;">Fichier refusé</h2>
 <p>Bonjour,</p>
-<p>Votre fichier <strong>{$safeName}</strong> a été refusé par le parrain de votre promotion et a été supprimé.</p>
+<p>Votre fichier <strong>{$safeName}</strong> a été refusé par l’ambassadeur de votre promotion et a été supprimé.</p>
 <p>N'hésitez pas à le contacter si vous avez des questions à ce sujet.</p>
 HTML;
 
