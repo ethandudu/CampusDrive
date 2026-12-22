@@ -192,6 +192,16 @@ final class FileRepository extends DatabaseRepository
         }
     }
 
+    /**
+     * A file whatever its promotion: the caller must check that the user may read it (FileAccessPolicy).
+     */
+    public function getFileById(string $fileId): ?array
+    {
+        $stmt = $this->connection()->prepare('SELECT * FROM files WHERE id = ?');
+        $stmt->execute([$fileId]);
+        return $stmt->fetch() ?: null;
+    }
+
     public function getFile(string $promotion_id, string $file_id): ?array
     {
         $stmt = $this->connection()->prepare("SELECT * FROM files WHERE id = ? AND promotion_id = ?");

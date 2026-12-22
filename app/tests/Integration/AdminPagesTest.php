@@ -439,4 +439,31 @@ final class AdminPagesTest extends TestCase
         $count->execute([$userId]);
         $this->assertSame(0, (int) $count->fetchColumn());
     }
+
+    public function testViewChecksTheFilesOwnPromotion(): void
+    {
+        [$memberId, $memberEmail] = $this->createUser('student');
+        $university = TestUniversity::forDomain($this->db);
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->otherPromotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $promotion = $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'View page', 'active', ?)");
+        $promotion->execute([$this->promotionId, $university]);
+        $promotion->execute([$this->otherPromotionId, $university]);
+        $this->db->prepare("INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, 'member')")
+            ->execute([$this->promotionId, $memberId]);
+        $file = $this->db->prepare(
+            "INSERT INTO files (id, user_id, promotion_id, original_name, file_path, file_type, status, storage_backend)
+             VALUES (?, NULL, ?, 'notes.pdf', ?, 'application/pdf', ?, 's3')"
+        );
+        $otherFile = $this->db->query('SELECT UUID()')->fetchColumn();
+        $file->execute([$otherFile, $this->otherPromotionId, 'file_' . bin2hex(random_bytes(16)) . '.pdf', 'approved']);
+        $pendingFile = $this->db->query('SELECT UUID()')->fetchColumn();
+        $file->execute([$pendingFile, $this->promotionId, 'file_' . bin2hex(random_bytes(16)) . '.pdf', 'pending']);
+
+        $this->login($memberEmail);
+        [, $body] = $this->request('view.php?id=' . $otherFile);
+        $this->assertSame('Fichier introuvable.', trim($body));
+        [, $body] = $this->request('view.php?id=' . $pendingFile);
+        $this->assertStringContainsString('attente', $body);
+    }
 }

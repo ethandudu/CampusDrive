@@ -1,5 +1,6 @@
 <?php
 use CampusDrive\Infrastructure\Database\FileRepository;
+use CampusDrive\Infrastructure\Security\FileAccessPolicy;
 use CampusDrive\Infrastructure\Storage\ByteRange;
 use CampusDrive\Infrastructure\Storage\ObjectKey;
 use CampusDrive\Infrastructure\Storage\ObjectNotFoundException;
@@ -20,23 +21,11 @@ if (!isset($_SESSION['user_id'])) {
 
 $file_id = (string) ($_GET['id'] ?? 0);
 
-$file = $fileRepository->getFile($_SESSION['promotion_id'], $file_id);
-
-if (!$file) {
-    die(t('file_not_found'));
-}
-
-if ($_SESSION['role'] !== 'admin' && $_SESSION['promotion_id'] !== $file['promotion_id']) {
-    die(t('file_access_denied'));
-}
-
-if ($file['status'] !== 'approved' && $_SESSION['user_id'] !== $file['user_id'] && $_SESSION['role'] !== 'ambassador') {
-    die(t('file_pending_approval'));
-}
-
-// A file is only served once the antivirus worker has declared it clean.
-if (($file['processing_status'] ?? 'clean') !== 'clean') {
-    die(t('file_not_ready'));
+// The file's own promotion decides who may read it: membership, role and approval are checked in the database.
+$file = $fileRepository->getFileById($file_id);
+$refusal = (new FileAccessPolicy())->refusal($file, (string) $_SESSION['user_id'], (string) $_SESSION['role']);
+if ($refusal !== null) {
+    die(t($refusal));
 }
 
 $disposition = 'inline; filename="' . basename($file['original_name']) . '"';
