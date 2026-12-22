@@ -198,8 +198,8 @@ final class AdminPagesTest extends TestCase
         $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
         $stmt = $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'Announcement test', 'active', ?)");
         $stmt->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
-        $stmt = $this->db->prepare('UPDATE users SET promotion_id = ? WHERE id = ?');
-        $stmt->execute([$this->promotionId, $studentId]);
+        $this->db->prepare("INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, 'member')")
+            ->execute([$this->promotionId, $studentId]);
         $savedSettings = $this->db->query("SELECT setting_key, value FROM settings WHERE setting_key IN ('announcement_text', 'announcement_enabled')")->fetchAll(PDO::FETCH_KEY_PAIR);
 
         try {
@@ -224,7 +224,7 @@ final class AdminPagesTest extends TestCase
             $this->assertMatchesRegularExpression('/id="announcement-enabled"[^>]*checked/', $settingsPage);
             $this->cookie = '';
             $this->login($studentEmail);
-            [, $studentPage] = $this->request('student.php');
+            [, $studentPage] = $this->request('student.php?promotion=' . $this->promotionId);
             $this->assertStringContainsString('&lt;script&gt;alert(&quot;test&quot;)&lt;/script&gt; &amp; hello', $studentPage);
             $this->assertStringNotContainsString('<script>alert("test")</script>', $studentPage);
             $this->cookie = '';
@@ -235,7 +235,7 @@ final class AdminPagesTest extends TestCase
             $this->assertContains('Location: admin_settings.php?success=1', $headers);
             $this->cookie = '';
             $this->login($studentEmail);
-            [, $studentPage] = $this->request('student.php');
+            [, $studentPage] = $this->request('student.php?promotion=' . $this->promotionId);
             $this->assertStringNotContainsString('id="announcement"', $studentPage);
         } finally {
             $this->db->exec("DELETE FROM settings WHERE setting_key IN ('announcement_text', 'announcement_enabled')");
@@ -465,5 +465,68 @@ final class AdminPagesTest extends TestCase
         $this->assertSame('Fichier introuvable.', trim($body));
         [, $body] = $this->request('view.php?id=' . $pendingFile);
         $this->assertStringContainsString('attente', $body);
+    }
+
+    public function testStudentAreaActsOnThePromotionOfTheRequest(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        $university = TestUniversity::forDomain($this->db);
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->otherPromotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $foreignId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $pendingId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $promotion = $this->db->prepare('INSERT INTO promotions (id, name, status, university_id) VALUES (?, ?, ?, ?)');
+        $promotion->execute([$this->promotionId, 'Student A', 'active', $university]);
+        $promotion->execute([$this->otherPromotionId, 'Student B', 'active', $university]);
+        $promotion->execute([$foreignId, 'Student foreign', 'active', $university]);
+        $promotion->execute([$pendingId, 'Student pending', 'pending', $university]);
+        $member = $this->db->prepare('INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, ?)');
+        $member->execute([$this->promotionId, $userId, 'member']);
+        $member->execute([$this->otherPromotionId, $userId, 'ambassador']);
+        $member->execute([$pendingId, $userId, 'ambassador']);
+        $folder = $this->db->prepare("INSERT INTO folders (id, promotion_id, name) VALUES (UUID(), ?, ?)");
+        $folder->execute([$this->promotionId, 'Folder of A']);
+        $folder->execute([$foreignId, 'Folder of foreign']);
+
+        try {
+            $this->login($email);
+            [$headers] = $this->request('student.php');
+            $this->assertContains('Location: student.php?promotion=' . urlencode($this->promotionId), $headers);
+
+            [, $page] = $this->request('student.php?promotion=' . $this->promotionId);
+            $this->assertStringContainsString('Student A', $page);
+            $this->assertStringContainsString('name="promotion_id" value="' . $this->promotionId . '"', $page);
+            $this->assertStringContainsString('id="promotion-switcher"', $page);
+            $this->assertStringContainsString('href="student.php?promotion=' . $this->otherPromotionId . '"', $page);
+            $this->assertStringNotContainsString('href="student.php?promotion=' . $pendingId . '"', $page);
+            $this->assertStringNotContainsString('href="ambassador.php', $page);
+
+            [, $page] = $this->request('student.php?promotion=' . $this->otherPromotionId);
+            $this->assertStringContainsString('href="ambassador.php?promotion=' . $this->otherPromotionId . '"', $page);
+
+            [, $json] = $this->request('student.php?promotion=' . $this->promotionId . '&folderId=null');
+            $this->assertStringContainsString('Folder of A', $json);
+            [$headers, $json] = $this->request('student.php?promotion=' . $foreignId . '&folderId=null');
+            $this->assertContains('Location: discover.php?error=promotion_missing', $headers);
+            $this->assertStringNotContainsString('Folder of foreign', $json);
+            [$headers, $json] = $this->request('student.php?promotion=' . $foreignId . '&search=Folder');
+            $this->assertContains('Location: discover.php?error=promotion_missing', $headers);
+            $this->assertStringNotContainsString('Folder of foreign', $json);
+
+            [$headers] = $this->request('student.php?promotion=' . $pendingId);
+            $this->assertContains('Location: discover.php?error=promotion_inactive', $headers);
+
+            [$headers] = $this->request('student.php?promotion=00000000-0000-0000-0000-000000000000');
+            $this->assertContains('Location: discover.php?error=promotion_missing', $headers);
+            [, $hub] = $this->request('discover.php?error=promotion_missing');
+            $this->assertStringContainsString('n’existe pas ou vous n’en êtes pas membre', $hub);
+            $this->assertStringContainsString('href="student.php?promotion=' . $this->promotionId . '"', $hub);
+
+            preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+            [$headers] = $this->request('student.php', ['csrf_token' => $match[1], 'promotion_id' => $foreignId]);
+            $this->assertContains('Location: discover.php?error=promotion_missing', $headers);
+        } finally {
+            $this->db->prepare('DELETE FROM promotions WHERE id IN (?, ?)')->execute([$foreignId, $pendingId]);
+        }
     }
 }

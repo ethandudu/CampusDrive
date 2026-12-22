@@ -9,7 +9,7 @@ require_once __DIR__ . '/session.php';
 /**
  * Page guards for the promotion areas. Each one ends the request with a redirection when access is refused:
  *  - not signed in: login page;
- *  - no such promotion, or not a member of it: student.php, which opens one of the user's promotions or the hub;
+ *  - no such promotion, or not a member of it: the hub, with a message (the two cases are not told apart);
  *  - promotion still waiting for approval: the hub;
  *  - member but not ambassador: the student area of that promotion.
  *
@@ -72,6 +72,6 @@ function promotionAccessRedirect(PromotionAccessDenied $denied): string
     return match ($denied->reason()) {
         PromotionAccessDenied::INACTIVE => 'discover.php?error=promotion_inactive',
         PromotionAccessDenied::NOT_AMBASSADOR => 'student.php?promotion=' . urlencode((string) $denied->promotionId),
-        default => 'student.php',
+        default => 'discover.php?error=promotion_missing',
     };
 }

@@ -139,10 +139,10 @@ final class FileRepository extends DatabaseRepository
         return $stmt->execute([$folder_id, $promotion_id]);
     }
 
-    public function getUserPendingFiles(string $user_id): array
+    public function getUserPendingFiles(string $user_id, string $promotionId): array
     {
-        $stmt = $this->connection()->prepare("SELECT * FROM files WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC");
-        $stmt->execute([InputSanitizer::sanitize($user_id)]);
+        $stmt = $this->connection()->prepare("SELECT * FROM files WHERE user_id = ? AND promotion_id = ? AND status = 'pending' ORDER BY created_at DESC");
+        $stmt->execute([InputSanitizer::sanitize($user_id), $promotionId]);
         return $stmt->fetchAll();
     }
 

@@ -2,6 +2,7 @@
 use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\FileRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
+use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\SettingsRepository;
 use CampusDrive\Infrastructure\Queue\DatabaseJobQueue;
@@ -14,6 +15,7 @@ require_once 'utils/db.php';
 $promotionRepository = new PromotionRepository();
 $fileRepository = new FileRepository();
 require_once 'utils/session.php';
+require_once 'utils/access.php';
 require_once 'utils/i18n.php';
 
 if (!isset($_SESSION['user_id'])) {
@@ -25,19 +27,21 @@ if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 
-if (!$_SESSION['promotion_id']) {
-    header('Location: settings.php');
+// The promotion comes from the request, never from the session: ?promotion= for the page and its JSON
+// requests, the hidden promotion_id field for an upload. Without one, open the user's home page.
+$requestedPromotion = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' ? ($_POST['promotion_id'] ?? null) : ($_GET['promotion'] ?? null);
+if ($requestedPromotion === null) {
+    header('Location: ' . userHomePage((string) $_SESSION['user_id'], (string) $_SESSION['role']));
     exit;
 }
+$access = requirePromotionMember($requestedPromotion);
+$promotion = $access['promotion'];
+$promotionRole = $access['role'];
 
 $user_id = $_SESSION['user_id'];
-$promo_id = $_SESSION['promotion_id'];
+$promo_id = (string) $promotion['id'];
+$promotionQuery = '?promotion=' . urlencode($promo_id);
 $message = ''; $error = '';
-
-if ($promotionRepository->getPromotionStatus($promo_id) == 'pending') {
-    header('Location: settings.php?error=promotion_inactive');
-    exit;
-}
 
 if (isset($_GET['search'])) {
     $term = trim((string) $_GET['search']);
@@ -146,7 +150,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
     }
 }
 
-$my_pending_files = $fileRepository->getUserPendingFiles($user_id);
+$my_pending_files = $fileRepository->getUserPendingFiles((string) $user_id, $promo_id);
+$otherPromotions = array_values(array_filter(
+    (new MembershipRepository())->listForUser((string) $user_id),
+    static fn(array $p): bool => $p['status'] === 'active' && (string) $p['id'] !== $promo_id
+));
 if (!$my_pending_files) {
     $count_pending = 0;
     $my_pending_files = [['original_name' => t('no_pending_uploads')]];
@@ -165,13 +173,24 @@ if (!$my_pending_files) {
 <body class="bg-light">
 <nav class="navbar navbar-dark bg-primary mb-4 shadow">
     <div class="container">
-        <span class="navbar-brand mb-0 h1"><?= t('student_area') ?></span>
+        <span class="navbar-brand mb-0 h1"><?= t('student_area') ?> · <?= htmlspecialchars(html_entity_decode((string) $promotion['name'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></span>
         <img src="assets/img/campusdrivewhite.webp" alt="Logo" class="img-fluid" style="max-height: 50px;">
         <div>
-            <a href="student.php" class="btn btn-light btn-sm me-2"><?= t('home') ?></a>
-            <?php if ($_SESSION['role'] === 'ambassador'): ?>
-                <a href="ambassador.php" class="btn btn-outline-light btn-sm me-2"><?= t('ambassador_area') ?></a>
+            <a href="student.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" class="btn btn-light btn-sm me-2"><?= t('home') ?></a>
+            <?php if ($otherPromotions): ?>
+                <div class="dropdown d-inline-block me-2" id="promotion-switcher">
+                    <button class="btn btn-outline-light btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false"><?= t('switch_promotion') ?></button>
+                    <ul class="dropdown-menu">
+                        <?php foreach ($otherPromotions as $other): ?>
+                            <li><a class="dropdown-item" href="student.php?promotion=<?= htmlspecialchars(urlencode((string) $other['id']), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(html_entity_decode((string) $other['name'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></a></li>
+                        <?php endforeach; ?>
+                    </ul>
+                </div>
             <?php endif; ?>
+            <?php if ($promotionRole === MembershipRepository::ROLE_AMBASSADOR): ?>
+                <a href="ambassador.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" class="btn btn-outline-light btn-sm me-2"><?= t('ambassador_area') ?></a>
+            <?php endif; ?>
+            <a href="discover.php" class="btn btn-outline-light btn-sm me-2"><?= t('hub') ?></a>
             <a href="settings.php" class="btn btn-outline-light btn-sm me-2"><?= t('settings') ?></a>
             <form method="POST" action="logout.php" class="d-inline">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
@@ -261,8 +280,9 @@ if (!$my_pending_files) {
 <div class="modal fade" id="uploadFileModal" tabindex="-1" aria-labelledby="uploadFileModalLabel" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
-            <form method="POST" enctype="multipart/form-data">
+            <form method="POST" action="student.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" enctype="multipart/form-data">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promo_id, ENT_QUOTES, 'UTF-8') ?>">
                 <div class="modal-header">
                     <h5 class="modal-title" id="uploadFileModalLabel"><?= t('share_document') ?></h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= t('cancel') ?>"></button>
@@ -291,6 +311,7 @@ if (!$my_pending_files) {
 <script src="assets/js/table-sort.js"></script>
 <script>
     const locale = <?= json_encode(locale()) ?>;
+    const promotionId = <?= json_encode($promo_id, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const folderStorageKey = <?= json_encode('student_current_folder_' . $promo_id, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const announcementStorageKey = <?= json_encode($announcement_storage_key, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const studentAnnouncementStorageKey = <?= json_encode($studentAnnouncement_storage_key, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
@@ -341,7 +362,7 @@ if (!$my_pending_files) {
         sessionStorage.setItem(folderStorageKey, folderId === null || folderId === undefined ? 'null' : folderId);
         document.querySelector('#uploadFolderIdInput').value = folderId === null || folderId === undefined ? '' : folderId;
 
-        fetch(`student.php?folderId=${encodeURIComponent(folderId)}`)
+        fetch(`student.php?promotion=${encodeURIComponent(promotionId)}&folderId=${encodeURIComponent(folderId)}`)
             .then(response => response.json())
             .then(data => {
                 const rows = [];
@@ -416,7 +437,7 @@ if (!$my_pending_files) {
             return;
         }
 
-        fetch(`student.php?search=${encodeURIComponent(term)}`)
+        fetch(`student.php?promotion=${encodeURIComponent(promotionId)}&search=${encodeURIComponent(term)}`)
             .then(response => response.json())
             .then(({folders = [], files = []}) => {
                 const rows = folders.map(folder => `
