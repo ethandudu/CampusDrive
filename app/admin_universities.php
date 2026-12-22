@@ -59,13 +59,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $allUniversities = $universities->listUniversities();
-$unlinkedDomains = [];
-foreach (UNIVERSITY_EMAIL_DOMAINS as $domain) {
-    $normalized = UniversityRepository::normalizeDomain((string) $domain);
-    if ($normalized !== null && $universities->findByDomain($normalized) === null) {
-        $unlinkedDomains[] = $normalized;
-    }
-}
+// Without any domain, nobody can register nor be invited.
+$hasDomains = array_filter($allUniversities, static fn(array $university): bool => $university['domains'] !== []) !== [];
 $createForm = $submitted['action'] === 'create' ? $submitted : ['name' => '', 'domains' => ''];
 function adminUniversityEscape(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
 ?>
@@ -87,8 +82,8 @@ function adminUniversityEscape(string $value): string { return htmlspecialchars(
     <?php if ($success): ?><div class="alert alert-success"><?= adminUniversityEscape($success) ?></div><?php endif; ?>
     <?php if ($error): ?><div class="alert alert-danger"><?= adminUniversityEscape($error) ?></div><?php endif; ?>
     <p class="text-muted"><?= t('admin_universities_help') ?></p>
-    <?php if ($unlinkedDomains): ?>
-        <div class="alert alert-warning" id="unlinked-domains"><?= t('admin_unlinked_domains', ['domains' => adminUniversityEscape(implode(', ', $unlinkedDomains))]) ?></div>
+    <?php if (!$hasDomains): ?>
+        <div class="alert alert-warning" id="no-registration-domain"><?= t('admin_no_registration_domain') ?></div>
     <?php endif; ?>
 
     <section class="card shadow-sm mb-4">

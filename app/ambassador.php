@@ -2,6 +2,7 @@
 use CampusDrive\Infrastructure\Database\FileRepository;
 use CampusDrive\Infrastructure\Database\InvitationRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
+use CampusDrive\Infrastructure\Database\UniversityRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 
 require_once 'utils/db.php';
@@ -83,9 +84,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // Handle invitation generation
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['invite_email'])) {
     $_POST['invite_email'] = strtolower(trim($_POST['invite_email']));
-    //check if the email is in the allowed domains
-    $email_domain = substr(strrchr($_POST['invite_email'], "@"), 1);
-    if (!in_array($email_domain, UNIVERSITY_EMAIL_DOMAINS)) {
+    // Only the email domains listed by a university (admin_universities.php) can be invited.
+    if ((new UniversityRepository())->findByEmail($_POST['invite_email']) === null) {
         header('Location: ambassador.php?error=invalid_email_domain');
         exit;
     }

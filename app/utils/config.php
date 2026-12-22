@@ -36,9 +36,6 @@ define('MAIL_FROM', $campusDriveEnv('MAIL_FROM'));
 define('MAIL_FROM_NAME', $campusDriveEnv('MAIL_FROM_NAME', 'CampusDrive'));
 define('APP_BASE_URL', $campusDriveEnv('APP_BASE_URL', 'https://campusdrive.fr'));
 
-// Utils
-define('UNIVERSITY_EMAIL_DOMAINS', $campusDriveList($campusDriveEnv('UNIVERSITY_EMAIL_DOMAINS', '')));
-
 // S3 configuration
 if ($campusDriveEnv('S3_ENDPOINT', '') !== '') {
     define('S3_ENDPOINT', $campusDriveEnv('S3_ENDPOINT'));

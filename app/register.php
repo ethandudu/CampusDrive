@@ -2,6 +2,7 @@
 
 use CampusDrive\Infrastructure\Database\InvitationRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
+use CampusDrive\Infrastructure\Database\UniversityRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Security\PasswordPolicy;
 
@@ -75,10 +76,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
-    //check if the email is in the allowed domains
-    $email_domain = substr(strrchr($_POST['email'], "@"), 1);
-    if (!in_array($email_domain, UNIVERSITY_EMAIL_DOMAINS)) {
-        $logRepository->logRegister(false, $_POST['email']);
+    // Only the email domains listed by a university (admin_universities.php) can register.
+    if (!is_string($_POST['email'] ?? null) || (new UniversityRepository())->findByEmail(trim($_POST['email'])) === null) {
+        $logRepository->logRegister(false, is_string($_POST['email'] ?? null) ? $_POST['email'] : '');
         header('Location: register.php?error=invalid_email_domain');
         exit;
     }
