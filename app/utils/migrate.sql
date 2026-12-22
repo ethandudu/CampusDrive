@@ -183,11 +183,31 @@ BEGIN
         SELECT promotion_id, id, IF(role = 'ambassador', 'ambassador', 'member')
         FROM users
         WHERE promotion_id IS NOT NULL;
+        -- A promotion left without an ambassador gets its creator as ambassador, if the account still exists.
+        -- This also covers a student who requested a promotion from the settings page: the admin approval
+        -- did not change their role, so they were copied above as a mere member.
+        INSERT INTO promotion_members (promotion_id, user_id, role)
+        SELECT p.id, p.created_by, 'ambassador'
+        FROM promotions p
+        JOIN users u ON u.id = p.created_by
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM promotion_members m
+            WHERE m.promotion_id = p.id
+              AND m.role = 'ambassador'
+        )
+        ON DUPLICATE KEY UPDATE role = 'ambassador';
         UPDATE users
         SET role = 'student'
         WHERE role = 'ambassador';
         ALTER TABLE users
             MODIFY COLUMN role ENUM('admin', 'student') NOT NULL DEFAULT 'student';
+        -- users.promotion_id is kept for one version so that the update can be rolled back; it is no longer
+        -- the source of truth (promotion_members is).
+
+        -- NULL: the invitation does not expire (all the invitations sent before this version).
+        ALTER TABLE invitations
+            ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP NULL DEFAULT NULL AFTER is_used;
 
         UPDATE settings
         SET value = '3'

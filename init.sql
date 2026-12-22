@@ -75,6 +75,7 @@ CREATE TABLE invitations (
     promotion_id UUID NOT NULL,
     token VARCHAR(64) UNIQUE NOT NULL,
     is_used BOOLEAN DEFAULT FALSE,
+    expires_at TIMESTAMP NULL DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (promotion_id) REFERENCES promotions(id) ON DELETE CASCADE
 );
