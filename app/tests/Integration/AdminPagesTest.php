@@ -1224,4 +1224,28 @@ final class AdminPagesTest extends TestCase
         $stmt->execute(['%(' . $promotionId . ')%']);
         return array_map(static fn(array $row): array => [$row['action'], $row['user_id'], $row['details']], $stmt->fetchAll());
     }
+
+    public function testAdminSeesTheWaitingRequestsAndAddingTheAccountClosesItsRequest(): void
+    {
+        [, $adminEmail] = $this->createUser('admin');
+        [$requesterId, $requesterEmail] = $this->createUser('student');
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id, visibility, join_policy) VALUES (?, 'Admin requests', 'active', ?, 'visible', 'request')")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
+        $this->db->prepare('INSERT INTO join_requests (promotion_id, user_id) VALUES (?, ?)')->execute([$this->promotionId, $requesterId]);
+        $page = 'admin_promotion.php?id=' . $this->promotionId;
+
+        $this->login($adminEmail);
+        [, $body] = $this->request($page);
+        $this->assertMatchesRegularExpression('/id="join-requests".*?' . preg_quote($requesterEmail, '/') . '/s', $body);
+        $this->assertStringContainsString('Visible · Sur demande', $body);
+        preg_match('/name="csrf_token" value="([^"]+)"/', $body, $match);
+        [$headers] = $this->request($page, ['csrf_token' => $match[1], 'promotion_id' => $this->promotionId, 'action' => 'add_member', 'email' => $requesterEmail, 'role' => 'member']);
+        $this->assertContains('Location: ' . $page . '&success=admin_member_added', $headers);
+        $status = $this->db->prepare('SELECT status FROM join_requests WHERE promotion_id = ? AND user_id = ?');
+        $status->execute([$this->promotionId, $requesterId]);
+        $this->assertSame('approved', $status->fetchColumn());
+        [, $body] = $this->request($page);
+        $this->assertStringContainsString('Aucune demande en attente.', $body);
+    }
 }

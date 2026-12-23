@@ -1,4 +1,5 @@
 <?php
+use CampusDrive\Infrastructure\Database\JoinRequestRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
@@ -96,6 +97,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $members = $memberships->listMembers($promotionId);
+$pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
 function adminPromotionPageEscape(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
 ?>
 <!DOCTYPE html>
@@ -127,6 +129,7 @@ function adminPromotionPageEscape(string $value): string { return htmlspecialcha
                     <li class="list-group-item"><?= t('admin_creator') ?> : <?= $promotion['creator_email'] !== null ? adminPromotionPageEscape(html_entity_decode((string) $promotion['creator_email'], ENT_QUOTES, 'UTF-8')) : '—' ?></li>
                     <li class="list-group-item"><?= t('members') ?> : <?= (int) $promotion['member_count'] ?> (<?= t('admin_ambassador_count', ['count' => (int) $promotion['ambassador_count']]) ?>)</li>
                     <li class="list-group-item"><?= t('admin_file_count') ?> : <?= (int) $promotion['file_count'] ?></li>
+                    <li class="list-group-item"><?= t('promotion_visibility') ?> : <?= t('hub_visibility_' . $promotion['visibility']) ?> · <?= t('hub_join_' . $promotion['join_policy']) ?></li>
                 </ul>
             </div>
             <div class="card shadow-sm mb-4">
@@ -177,6 +180,22 @@ function adminPromotionPageEscape(string $value): string { return htmlspecialcha
                         <div class="form-text"><?= t('admin_add_member_help') ?></div>
                     </form>
                 </div>
+            </div>
+            <div class="card shadow-sm mb-4" id="join-requests">
+                <div class="card-header bg-white fw-bold"><?= t('join_requests') ?> (<?= count($pendingRequests) ?>)</div>
+                <?php if (!$pendingRequests): ?>
+                    <div class="card-body text-muted"><?= t('no_join_requests') ?></div>
+                <?php else: ?>
+                    <ul class="list-group list-group-flush">
+                        <?php foreach ($pendingRequests as $joinRequest): ?>
+                            <li class="list-group-item d-flex justify-content-between">
+                                <span><?= adminPromotionPageEscape(html_entity_decode((string) $joinRequest['email'], ENT_QUOTES, 'UTF-8')) ?></span>
+                                <span class="text-muted small"><?= adminPromotionPageEscape(date('d/m/Y H:i', strtotime((string) $joinRequest['created_at']))) ?></span>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                    <div class="card-footer small text-muted"><?= t('admin_join_requests_help') ?></div>
+                <?php endif; ?>
             </div>
             <div class="card shadow-sm">
                 <div class="card-header bg-white fw-bold"><?= t('members') ?> (<?= count($members) ?>)</div>
