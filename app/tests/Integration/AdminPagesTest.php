@@ -124,6 +124,23 @@ final class AdminPagesTest extends TestCase
         $this->assertSame(0, (int) $stmt->fetchColumn());
     }
 
+    public function testAContactMessageIsRefusedWithAWrongCaptcha(): void
+    {
+        [, $page] = $this->request('contact.php');
+        $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match));
+        [, $image] = $this->request('contact.php?ShowCaptcha');
+        $this->assertStringStartsWith("\xFF\xD8", $image);
+
+        // The code has letters only: this answer is always wrong.
+        [$headers, $page] = $this->request('contact.php', [
+            'csrf_token' => $match[1], 'name' => 'Test', 'email' => 'contact@example.com', 'subject' => 'Test',
+            'message' => 'A message to keep', 'privacy_consent' => 'on', 'captcha' => '000000',
+        ]);
+        $this->assertStringContainsString('200', $headers[0]);
+        $this->assertStringContainsString('Le code de vérification est incorrect.', $page);
+        $this->assertStringContainsString('A message to keep</textarea>', $page);
+    }
+
     public function testAuthorizationCsrfAndManagementActions(): void
     {
         [$adminId, $adminEmail] = $this->createUser('admin');

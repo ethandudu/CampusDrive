@@ -2,11 +2,20 @@
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
+require_once 'dCaptcha/captcha.php';
 require_once 'utils/mail.php';
 require_once 'utils/emailTemplates/contact_notification.php';
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
+$captcha = new Captcha();
+
+if (isset($_GET['ShowCaptcha'])) {
+    header('Content-Type: image/jpeg');
+    $captcha->generateCaptcha(6);
+    exit;
 }
 
 $message = '';
@@ -23,6 +32,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Veuillez renseigner tous les champs avec une adresse e-mail valide.';
     } elseif (empty($_POST['privacy_consent'])) {
         $error = 'Votre consentement au traitement de votre message est nécessaire.';
+    } elseif (!$captcha->checkCaptcha(trim(inputString($_POST, 'captcha')))) {
+        $error = 'Le code de vérification est incorrect.';
     } else {
         $contactEmail = contactNotificationEmailTemplate($name, $email, $subject, $content);
         if ((new Mailer())->sendMail(MAIL_FROM, $contactEmail['subject'], $contactEmail['body'])) {
@@ -55,6 +66,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="col-md-6"><label for="email" class="form-label">Adresse e-mail</label><input id="email" type="email" name="email" class="form-control" value="<?= htmlspecialchars($email) ?>" required></div>
             <div class="col-12"><label for="subject" class="form-label">Objet</label><input id="subject" name="subject" class="form-control" value="<?= htmlspecialchars($subject) ?>" required></div>
             <div class="col-12"><label for="message" class="form-label">Message</label><textarea id="message" name="message" rows="6" class="form-control" required><?= htmlspecialchars($content) ?></textarea></div>
+            <div class="col-12"><label for="captcha" class="form-label">Code de vérification</label>
+                <div class="d-flex align-items-center mb-2">
+                    <img src="contact.php?ShowCaptcha" alt="Code de vérification à recopier" id="captcha-img" class="border rounded me-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('captcha-img').src = 'contact.php?ShowCaptcha&' + Date.now();">Actualiser</button>
+                </div>
+                <input id="captcha" name="captcha" class="form-control" placeholder="Saisissez le code de l’image" autocomplete="off" required></div>
             <div class="col-12"><div class="form-check"><input id="privacy_consent" type="checkbox" name="privacy_consent" class="form-check-input" required><label for="privacy_consent" class="form-check-label small">J’accepte que CampusDrive utilise les informations de ce formulaire pour répondre à ma demande. <a href="privacy.php">En savoir plus</a>.</label></div></div>
         </div>
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token']) ?>">
