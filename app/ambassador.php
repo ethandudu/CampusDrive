@@ -1,6 +1,7 @@
 <?php
 use CampusDrive\Infrastructure\Database\FileRepository;
 use CampusDrive\Infrastructure\Database\InvitationRepository;
+use CampusDrive\Infrastructure\Database\JoinRequestRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
@@ -49,8 +50,10 @@ $error = '';
 $allowedErrorKeys = ['invalid_email_domain', 'invite_other_university', 'invite_already_member', 'email_already_invited', 'file_access_denied', 'folder_creation_failed'];
 $allowedErrorKeys[] = 'member_action_denied';
 $allowedErrorKeys[] = 'invalid_privacy_settings';
+$allowedErrorKeys[] = 'join_request_missing';
+$allowedErrorKeys[] = 'join_request_other_university';
 $allowedErrorKeys[] = 'promotion_description_too_long';
-$allowedSuccessKeys = ['invitation_deleted', 'file_renamed', 'invitation_sent', 'member_removed', 'ambassador_appointed', 'privacy_updated'];
+$allowedSuccessKeys = ['invitation_deleted', 'file_renamed', 'invitation_sent', 'member_removed', 'ambassador_appointed', 'privacy_updated', 'join_request_accepted', 'join_request_declined'];
 
 if (isset($_GET['error']) && is_string($_GET['error']) && in_array($_GET['error'], $allowedErrorKeys, true)) {
     $error = t($_GET['error']);
@@ -194,6 +197,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? null, 
     }
 }
 
+// Requests to join: accept (the account becomes a member) or decline.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? null, ['accept_request', 'decline_request'], true)) {
+    $requesterId = is_string($_POST['requester_id'] ?? null) ? $_POST['requester_id'] : '';
+    $joinRequests = new JoinRequestRepository();
+    try {
+        if ($_POST['action'] === 'accept_request') {
+            $joinRequests->accept($promotionId, $requesterId, (string) $_SESSION['user_id']);
+            (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_ADDED, (string) $_SESSION['user_id'], $promotionId, $requesterId, MembershipRepository::ROLE_MEMBER);
+            $result = 'join_request_accepted';
+        } else {
+            $joinRequests->reject($promotionId, $requesterId, (string) $_SESSION['user_id']);
+            (new LogRepository())->logMembership(LogRepository::ACTION_JOIN_REQUEST_DECLINED, (string) $_SESSION['user_id'], $promotionId, $requesterId);
+            $result = 'join_request_declined';
+        }
+        header('Location: ambassador.php' . $promotionQuery . '&success=' . $result);
+    } catch (InvalidArgumentException $e) {
+        $key = $e->getMessage() === 'join_request_other_university' ? 'join_request_other_university' : 'join_request_missing';
+        header('Location: ambassador.php' . $promotionQuery . '&error=' . $key);
+    }
+    exit;
+}
+
 // What the hub shows of the promotion and how one joins it.
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? null) === 'update_privacy') {
     $visibility = is_string($_POST['visibility'] ?? null) ? $_POST['visibility'] : '';
@@ -239,6 +264,7 @@ $pending_files = $fileRepository->getPromotionPendingFiles($promotionId);
 $promo = $promotionRepository->getPromotionDetails($promotionId);
 $invitations = $invitationRepository->getPromotionInvitations($promotionId);
 $members = (new MembershipRepository())->listMembers($promotionId);
+$pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
 
 ?>
 <!DOCTYPE html>
@@ -347,6 +373,47 @@ $members = (new MembershipRepository())->listMembers($promotionId);
                                 <?php endif; ?>
                                 </tbody>
                             </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="accordion mb-4" id="requestsAccordion">
+                <div class="accordion-item">
+                    <h2 class="accordion-header">
+                        <button class="accordion-button<?= $pendingRequests ? '' : ' collapsed' ?>" type="button" data-bs-toggle="collapse" data-bs-target="#collapseRequests" aria-expanded="<?= $pendingRequests ? 'true' : 'false' ?>" aria-controls="collapseRequests">
+                            <?= t('join_requests') ?> (<?= count($pendingRequests) ?>)
+                        </button>
+                    </h2>
+                    <div id="collapseRequests" class="accordion-collapse collapse<?= $pendingRequests ? ' show' : '' ?>">
+                        <div class="accordion-body p-0">
+                            <?php if (!$pendingRequests): ?>
+                                <p class="text-muted p-3 mb-0"><?= t('no_join_requests') ?></p>
+                            <?php else: ?>
+                                <table class="table table-hover mb-0" id="join-requests">
+                                    <thead class="table-light"><tr>
+                                        <th><?= t('email') ?></th>
+                                        <th><?= t('date') ?></th>
+                                        <th><?= t('action') ?></th>
+                                    </tr></thead>
+                                    <tbody>
+                                    <?php foreach ($pendingRequests as $joinRequest): ?>
+                                        <tr>
+                                            <td><?= htmlspecialchars(html_entity_decode((string) $joinRequest['email'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></td>
+                                            <td><?= date('d/m/Y H:i', strtotime((string) $joinRequest['created_at'])) ?></td>
+                                            <td>
+                                                <form method="POST" class="d-inline">
+                                                    <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
+                                                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                                                    <input type="hidden" name="requester_id" value="<?= htmlspecialchars((string) $joinRequest['user_id'], ENT_QUOTES, 'UTF-8') ?>">
+                                                    <button type="submit" name="action" value="accept_request" class="btn btn-sm btn-success"><?= t('join_request_accept') ?></button>
+                                                    <button type="submit" name="action" value="decline_request" class="btn btn-sm btn-outline-danger" onclick="return confirm(<?= htmlspecialchars(json_encode(t('join_request_decline_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('join_request_decline') ?></button>
+                                                </form>
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            <?php endif; ?>
                         </div>
                     </div>
                 </div>

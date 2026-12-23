@@ -59,6 +59,81 @@ final class JoinRequestRepository extends DatabaseRepository
         )->execute([$promotionId, $userId]);
     }
 
+    /** The waiting requests of a promotion, oldest first: user_id, email (as stored), created_at. */
+    public function listPending(string $promotionId): array
+    {
+        $stmt = $this->connection()->prepare(
+            "SELECT r.user_id, u.email, r.created_at FROM join_requests r JOIN users u ON u.id = r.user_id
+             WHERE r.promotion_id = ? AND r.status = 'pending' ORDER BY r.created_at, u.email"
+        );
+        $stmt->execute([$promotionId]);
+        return $stmt->fetchAll();
+    }
+
+    /** @return array<string, int> the number of waiting requests of each promotion $userId leads, by promotion id */
+    public function countPendingForAmbassador(string $userId): array
+    {
+        $stmt = $this->connection()->prepare(
+            "SELECT r.promotion_id, COUNT(*) AS waiting FROM join_requests r
+             JOIN promotion_members m ON m.promotion_id = r.promotion_id AND m.user_id = ? AND m.role = 'ambassador'
+             WHERE r.status = 'pending' GROUP BY r.promotion_id"
+        );
+        $stmt->execute([$userId]);
+        return array_map('intval', array_column($stmt->fetchAll(), 'waiting', 'promotion_id'));
+    }
+
+    /**
+     * An ambassador accepts a waiting request: the account becomes a member. The promotion's settings may
+     * have changed since (decision of the ambassadors), but the account must still belong to its university.
+     *
+     * @throws InvalidArgumentException 'join_request_missing' or 'join_request_other_university'
+     */
+    public function accept(string $promotionId, string $userId, string $deciderId): void
+    {
+        $connection = $this->connection();
+        $connection->beginTransaction();
+        try {
+            $stmt = $connection->prepare(
+                "SELECT u.email, p.university_id FROM join_requests r
+                 JOIN users u ON u.id = r.user_id JOIN promotions p ON p.id = r.promotion_id
+                 WHERE r.promotion_id = ? AND r.user_id = ? AND r.status = 'pending' FOR UPDATE"
+            );
+            $stmt->execute([$promotionId, $userId]);
+            $request = $stmt->fetch();
+            if ($request === false) {
+                throw new InvalidArgumentException('join_request_missing');
+            }
+            $university = (new UniversityRepository($connection))->findByEmail(html_entity_decode((string) $request['email'], ENT_QUOTES, 'UTF-8'));
+            if ($university === null || (string) $university['id'] !== (string) $request['university_id']) {
+                throw new InvalidArgumentException('join_request_other_university');
+            }
+            $this->decide($promotionId, $userId, self::STATUS_APPROVED, $deciderId);
+            (new MembershipRepository($connection))->addMember($promotionId, $userId);
+            $connection->commit();
+        } catch (\Throwable $e) {
+            $connection->rollBack();
+            throw $e;
+        }
+    }
+
+    /** @throws InvalidArgumentException 'join_request_missing' */
+    public function reject(string $promotionId, string $userId, string $deciderId): void
+    {
+        if (!$this->decide($promotionId, $userId, self::STATUS_REJECTED, $deciderId)) {
+            throw new InvalidArgumentException('join_request_missing');
+        }
+    }
+
+    private function decide(string $promotionId, string $userId, string $status, string $deciderId): bool
+    {
+        $stmt = $this->connection()->prepare(
+            "UPDATE join_requests SET status = ?, decided_at = CURRENT_TIMESTAMP, decided_by = ?
+             WHERE promotion_id = ? AND user_id = ? AND status = 'pending'"
+        );
+        $stmt->execute([$status, $deciderId, $promotionId, $userId]);
+        return $stmt->rowCount() === 1;
+    }
+
     /** Withdraws a waiting request. @return bool false if there was none. */
     public function cancel(string $promotionId, string $userId): bool
     {

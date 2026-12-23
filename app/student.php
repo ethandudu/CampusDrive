@@ -1,6 +1,7 @@
 <?php
 use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\FileRepository;
+use CampusDrive\Infrastructure\Database\JoinRequestRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
@@ -188,7 +189,8 @@ if (!$my_pending_files) {
                 </div>
             <?php endif; ?>
             <?php if ($promotionRole === MembershipRepository::ROLE_AMBASSADOR): ?>
-                <a href="ambassador.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" class="btn btn-outline-light btn-sm me-2"><?= t('ambassador_area') ?></a>
+                <?php $waitingRequests = (new JoinRequestRepository())->countPendingForAmbassador((string) $user_id)[$promo_id] ?? 0; ?>
+                <a href="ambassador.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" class="btn btn-outline-light btn-sm me-2"><?= t('ambassador_area') ?><?php if ($waitingRequests > 0): ?> <span class="badge bg-danger" title="<?= t('join_requests') ?>" data-waiting-requests><?= $waitingRequests ?></span><?php endif; ?></a>
             <?php endif; ?>
             <a href="discover.php" class="btn btn-outline-light btn-sm me-2"><?= t('hub') ?></a>
             <a href="settings.php" class="btn btn-outline-light btn-sm me-2"><?= t('settings') ?></a>

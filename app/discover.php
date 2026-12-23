@@ -97,6 +97,7 @@ $university = (new UniversityRepository())->findForUser($userId);
 $search = isset($_GET['q']) && is_string($_GET['q']) ? mb_substr(trim($_GET['q']), 0, 255) : '';
 $hubPromotions = $university === null ? [] : $promotions->listForHub((string) $university['id'], $userId);
 $myRequests = $joinRequests->forUser($userId);
+$waitingRequests = $joinRequests->countPendingForAmbassador($userId);
 if ($search !== '') {
     $hubPromotions = array_values(array_filter($hubPromotions, static fn(array $p): bool
         => mb_stripos(html_entity_decode((string) $p['name'], ENT_QUOTES, 'UTF-8') . ' ' . (string) $p['description'], $search, 0, 'UTF-8') !== false));
@@ -153,7 +154,7 @@ function hubEscape(string $value): string { return htmlspecialchars($value, ENT_
                             <div class="d-flex gap-2">
                                 <a class="btn btn-primary btn-sm" href="student.php<?= hubEscape($query) ?>"><?= t('open_promotion') ?></a>
                                 <?php if ($promotion['role'] === MembershipRepository::ROLE_AMBASSADOR): ?>
-                                    <a class="btn btn-outline-secondary btn-sm" href="ambassador.php<?= hubEscape($query) ?>"><?= t('ambassador_area') ?></a>
+                                    <a class="btn btn-outline-secondary btn-sm" href="ambassador.php<?= hubEscape($query) ?>"><?= t('ambassador_area') ?><?php if (($waitingRequests[(string) $promotion['id']] ?? 0) > 0): ?> <span class="badge bg-danger" title="<?= hubEscape(t('join_requests')) ?>" data-waiting-requests><?= $waitingRequests[(string) $promotion['id']] ?></span><?php endif; ?></a>
                                 <?php endif; ?>
                             </div>
                         <?php endif; ?>

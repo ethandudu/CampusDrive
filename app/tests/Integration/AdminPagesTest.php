@@ -1158,4 +1158,65 @@ final class AdminPagesTest extends TestCase
             $this->db->prepare('DELETE FROM universities WHERE id = ?')->execute([$elsewhere]);
         }
     }
+
+    public function testAmbassadorsHandleJoinRequestsFromTheirArea(): void
+    {
+        [$ambassadorId, $ambassadorEmail] = $this->createUser('student');
+        [$acceptedId, $acceptedEmail] = $this->createUser('student');
+        [$declinedId, $declinedEmail] = $this->createUser('student');
+        [$outsiderId] = $this->createUser('student');
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id, visibility, join_policy) VALUES (?, 'Requested', 'active', ?, 'visible', 'request')")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
+        $this->db->prepare("INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, 'ambassador')")->execute([$this->promotionId, $ambassadorId]);
+        $ask = $this->db->prepare('INSERT INTO join_requests (promotion_id, user_id) VALUES (?, ?)');
+        $ask->execute([$this->promotionId, $acceptedId]);
+        $ask->execute([$this->promotionId, $declinedId]);
+        $area = 'ambassador.php?promotion=' . urlencode($this->promotionId);
+
+        $this->login($ambassadorEmail);
+        [, $hub] = $this->request('discover.php');
+        $this->assertMatchesRegularExpression('/data-waiting-requests>2</', $hub);
+        [, $studentPage] = $this->request('student.php?promotion=' . urlencode($this->promotionId));
+        $this->assertMatchesRegularExpression('/data-waiting-requests>2</', $studentPage);
+        [, $page] = $this->request($area);
+        $this->assertStringContainsString('id="join-requests"', $page);
+        $this->assertStringContainsString($acceptedEmail, $page);
+        $this->assertStringContainsString($declinedEmail, $page);
+        preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+        $post = fn(string $action, string $requester): array => $this->request('ambassador.php', [
+            'csrf_token' => $match[1], 'promotion_id' => $this->promotionId, 'action' => $action, 'requester_id' => $requester,
+        ]);
+
+        [$headers] = $post('accept_request', $outsiderId);
+        $this->assertContains('Location: ' . $area . '&error=join_request_missing', $headers);
+        [$headers] = $post('accept_request', $acceptedId);
+        $this->assertContains('Location: ' . $area . '&success=join_request_accepted', $headers);
+        [$headers] = $post('decline_request', $declinedId);
+        $this->assertContains('Location: ' . $area . '&success=join_request_declined', $headers);
+        [$headers] = $post('decline_request', $declinedId);
+        $this->assertContains('Location: ' . $area . '&error=join_request_missing', $headers);
+
+        $role = $this->db->prepare('SELECT role FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
+        $role->execute([$this->promotionId, $acceptedId]);
+        $this->assertSame('member', $role->fetchColumn());
+        $role->execute([$this->promotionId, $declinedId]);
+        $this->assertFalse($role->fetchColumn());
+        [, $page] = $this->request($area . '&success=join_request_accepted');
+        $this->assertStringContainsString('la personne est maintenant membre', $page);
+        $this->assertStringNotContainsString('id="join-requests"', $page);
+        [, $hub] = $this->request('discover.php');
+        $this->assertStringNotContainsString('data-waiting-requests', $hub);
+        $actions = static fn(array $logs): array => array_map(static fn(array $l): array => array_slice($l, 0, 2), $logs);
+        $this->assertSame([['membership_added', $ambassadorId]], $actions($this->membershipLogs($this->promotionId)));
+        $this->assertSame([['join_request_declined', $ambassadorId]], $actions($this->joinRequestLogs($this->promotionId)));
+    }
+
+    /** The join request log entries about a promotion, oldest first: [action, actor id, details]. */
+    private function joinRequestLogs(string $promotionId): array
+    {
+        $stmt = $this->db->prepare("SELECT action, user_id, details FROM logs WHERE action LIKE 'join\\_request\\_%' AND details LIKE ? ORDER BY id");
+        $stmt->execute(['%(' . $promotionId . ')%']);
+        return array_map(static fn(array $row): array => [$row['action'], $row['user_id'], $row['details']], $stmt->fetchAll());
+    }
 }

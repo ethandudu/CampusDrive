@@ -147,4 +147,40 @@ final class JoinRequestRepositoryTest extends TestCase
         $this->requests->request($promotion, $user);
         $this->assertSame('pending', $this->requests->find($promotion, $user)['status']);
     }
+
+    public function testAmbassadorsAcceptOrDeclineWaitingRequests(): void
+    {
+        $promotion = $this->promotion();
+        $ambassador = $this->user();
+        $this->memberships->addMember($promotion, $ambassador, MembershipRepository::ROLE_AMBASSADOR);
+        [$first, $second, $moved] = [$this->user(), $this->user(), $this->user()];
+        foreach ([$first, $second, $moved] as $user) {
+            $this->requests->request($promotion, $user);
+        }
+        $this->assertCount(3, $this->requests->listPending($promotion));
+        $this->assertSame([$promotion => 3], $this->requests->countPendingForAmbassador($ambassador));
+        $this->assertSame([], $this->requests->countPendingForAmbassador($first), 'only ambassadors see the count');
+
+        // The settings changed since the request: the ambassadors still decide.
+        $this->pdo->prepare("UPDATE promotions SET visibility = 'hidden', join_policy = 'invite' WHERE id = ?")->execute([$promotion]);
+        $this->requests->accept($promotion, $first, $ambassador);
+        $this->assertSame('member', $this->memberships->getRole($promotion, $first));
+        $decided = $this->pdo->prepare('SELECT status, decided_by FROM join_requests WHERE promotion_id = ? AND user_id = ?');
+        $decided->execute([$promotion, $first]);
+        $this->assertSame(['status' => 'approved', 'decided_by' => $ambassador], $decided->fetch());
+        $this->assertRefused('join_request_missing', fn() => $this->requests->accept($promotion, $first, $ambassador));
+
+        $this->requests->reject($promotion, $second, $ambassador);
+        $this->assertNull($this->memberships->getRole($promotion, $second));
+        $this->assertNotNull($this->requests->find($promotion, $second)['can_ask_again_at']);
+        $this->assertRefused('join_request_missing', fn() => $this->requests->reject($promotion, $second, $ambassador));
+        $this->assertRefused('join_request_missing', fn() => $this->requests->accept($promotion, $second, $ambassador));
+
+        // An account whose address left the university cannot be accepted.
+        $this->pdo->prepare("UPDATE users SET email = CONCAT('moved_', id, '@elsewhere.test') WHERE id = ?")->execute([$moved]);
+        $this->assertRefused('join_request_other_university', fn() => $this->requests->accept($promotion, $moved, $ambassador));
+        $this->assertNull($this->memberships->getRole($promotion, $moved));
+        $this->assertSame('pending', $this->requests->find($promotion, $moved)['status']);
+        $this->assertSame([$promotion => 1], $this->requests->countPendingForAmbassador($ambassador));
+    }
 }

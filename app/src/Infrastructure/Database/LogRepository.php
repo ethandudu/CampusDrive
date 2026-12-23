@@ -15,6 +15,7 @@ final class LogRepository extends DatabaseRepository
     public const ACTION_MEMBERSHIP_ROLE_CHANGED = 'membership_role_changed';
     public const ACTION_JOIN_REQUEST_SENT = 'join_request_sent';
     public const ACTION_JOIN_REQUEST_CANCELLED = 'join_request_cancelled';
+    public const ACTION_JOIN_REQUEST_DECLINED = 'join_request_declined';
 
     public const STATUS_SUCCESS = 'success';
     public const STATUS_FAILURE = 'failure';
