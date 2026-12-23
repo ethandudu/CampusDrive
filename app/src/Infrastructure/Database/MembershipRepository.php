@@ -138,6 +138,42 @@ final class MembershipRepository extends DatabaseRepository
     }
 
     /**
+     * Joins an open promotion from the hub, as a member. The server checks again what the hub showed: the
+     * promotion is active, visible, open, and of the university of the account's address.
+     *
+     * @throws InvalidArgumentException 'join_not_allowed' or 'already_member'
+     */
+    public function joinOpenPromotion(string $promotionId, string $userId): void
+    {
+        $this->assertHubPromotion($promotionId, $userId, 'open');
+        if (!$this->addMember($promotionId, $userId)) {
+            throw new InvalidArgumentException('already_member');
+        }
+    }
+
+    /**
+     * Checks that the hub offers $promotionId to $userId with this join policy.
+     *
+     * @throws InvalidArgumentException 'join_not_allowed'
+     */
+    public function assertHubPromotion(string $promotionId, string $userId, string $joinPolicy): void
+    {
+        $stmt = $this->connection()->prepare('SELECT university_id, status, visibility, join_policy FROM promotions WHERE id = ?');
+        $stmt->execute([$promotionId]);
+        $promotion = $stmt->fetch();
+        $user = $this->account($userId);
+        if ($promotion === false || $user === null || $promotion['status'] !== 'active'
+            || $promotion['visibility'] !== 'visible' || $promotion['join_policy'] !== $joinPolicy) {
+            throw new InvalidArgumentException('join_not_allowed');
+        }
+        $university = (new UniversityRepository($this->connection()))
+            ->findByEmail(html_entity_decode((string) $user['email'], ENT_QUOTES, 'UTF-8'));
+        if ($university === null || (string) $university['id'] !== (string) $promotion['university_id']) {
+            throw new InvalidArgumentException('join_not_allowed');
+        }
+    }
+
+    /**
      * Changes the role of a member.
      *
      * @throws InvalidArgumentException 'invalid_membership_role', 'membership_missing' or 'last_ambassador'

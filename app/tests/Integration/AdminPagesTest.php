@@ -1085,7 +1085,6 @@ final class AdminPagesTest extends TestCase
             $this->assertStringContainsString('1 membre(s)', $page);
             $this->assertStringNotContainsString($otherEmail, $page, 'no member address');
             $this->assertStringContainsString('href="student.php?promotion=' . $ids['mine'] . '"', $page);
-            $this->assertStringContainsString('Adhésion libre', $page);
             $this->assertStringContainsString('Sur invitation', $page);
 
             [, $page] = $this->request('discover.php?q=' . urlencode("open $tag"));
@@ -1095,6 +1094,31 @@ final class AdminPagesTest extends TestCase
             $this->assertStringContainsString('data-promotion="' . $ids['open'] . '"', $page, 'the search covers the description');
             [, $page] = $this->request('discover.php?q=nothing-' . $tag);
             $this->assertStringContainsString('id="hub-empty"', $page);
+
+            // Joining: only the open promotion has a button, and the server checks again.
+            [, $page] = $this->request('discover.php?q=' . $tag);
+            $this->assertSame(1, substr_count($page, 'value="join_promotion"'));
+            $this->assertMatchesRegularExpression('/value="join_promotion">\\s*<input type="hidden" name="promotion_id" value="' . $ids['open'] . '"/', $page);
+            preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+            $join = fn(string $id): array => $this->request('discover.php', ['csrf_token' => $match[1], 'action' => 'join_promotion', 'promotion_id' => $id]);
+            [$headers] = $this->request('discover.php', ['action' => 'join_promotion', 'promotion_id' => $ids['open']]);
+            $this->assertStringContainsString('400', $headers[0]);
+            foreach (['invite', 'hidden', 'pending', 'elsewhere'] as $key) {
+                [$headers] = $join($ids[$key]);
+                $this->assertContains('Location: discover.php?error=join_not_allowed', $headers, $key);
+            }
+            $isMember = $this->db->prepare('SELECT role FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
+            $isMember->execute([$ids['elsewhere'], $userId]);
+            $this->assertFalse($isMember->fetchColumn());
+            [$headers] = $join($ids['open']);
+            $this->assertContains('Location: student.php?promotion=' . $ids['open'], $headers);
+            $isMember->execute([$ids['open'], $userId]);
+            $this->assertSame('member', $isMember->fetchColumn());
+            [$headers] = $join($ids['open']);
+            $this->assertContains('Location: student.php?promotion=' . $ids['open'], $headers, 'already a member: the promotion opens');
+            $this->assertSame([['membership_added', $userId]], array_map(static fn(array $l): array => array_slice($l, 0, 2), $this->membershipLogs($ids['open'])));
+            [, $page] = $this->request('discover.php?error=join_not_allowed');
+            $this->assertStringContainsString('ses réglages ont peut-être changé', $page);
         } finally {
             $this->db->prepare('DELETE FROM promotions WHERE id IN (?, ?, ?, ?, ?, ?)')->execute(array_values($ids));
             $this->db->prepare('DELETE FROM universities WHERE id = ?')->execute([$elsewhere]);

@@ -1,4 +1,5 @@
 <?php
+use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UniversityRepository;
@@ -20,7 +21,7 @@ $promotions = new PromotionRepository();
 $memberships = new MembershipRepository();
 
 // Only known keys reach t(): the translations may contain trusted HTML.
-$errorKeys = ['promotion_inactive', 'promotion_missing'];
+$errorKeys = ['promotion_inactive', 'promotion_missing', 'join_not_allowed'];
 $error = isset($_GET['error']) && is_string($_GET['error']) && in_array($_GET['error'], $errorKeys, true) ? t($_GET['error']) : '';
 $success = match ($_GET['success'] ?? '') {
     'promo_created' => t('promotion_request_success'),
@@ -33,6 +34,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         http_response_code(400);
         die(t('security_error'));
+    }
+    if (($_POST['action'] ?? '') === 'join_promotion') {
+        $joinId = is_string($_POST['promotion_id'] ?? null) ? $_POST['promotion_id'] : '';
+        try {
+            $memberships->joinOpenPromotion($joinId, $userId);
+            (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_ADDED, $userId, $joinId, $userId, MembershipRepository::ROLE_MEMBER);
+        } catch (InvalidArgumentException $e) {
+            if ($e->getMessage() !== 'already_member') {
+                header('Location: discover.php?error=join_not_allowed');
+                exit;
+            }
+        }
+        // Joined, or already a member: the promotion opens.
+        header('Location: student.php?promotion=' . urlencode($joinId));
+        exit;
     }
     if (($_POST['action'] ?? '') === 'request_promotion') {
         $requestedName = is_string($_POST['promo_name'] ?? null) ? $_POST['promo_name'] : '';
@@ -152,6 +168,13 @@ function hubEscape(string $value): string { return htmlspecialchars($value, ENT_
                                         <div class="text-end">
                                             <?php if ($promotion['is_member']): ?>
                                                 <a class="btn btn-primary btn-sm" href="student.php?promotion=<?= hubEscape(urlencode((string) $promotion['id'])) ?>"><?= t('open_promotion') ?></a>
+                                            <?php elseif ($promotion['join_policy'] === 'open'): ?>
+                                                <form method="POST" action="discover.php">
+                                                    <input type="hidden" name="csrf_token" value="<?= hubEscape($_SESSION['csrf_token']) ?>">
+                                                    <input type="hidden" name="action" value="join_promotion">
+                                                    <input type="hidden" name="promotion_id" value="<?= hubEscape((string) $promotion['id']) ?>">
+                                                    <button type="submit" class="btn btn-success btn-sm"><?= t('hub_join') ?></button>
+                                                </form>
                                             <?php else: ?>
                                                 <span class="badge bg-light text-dark border"><?= t('hub_join_' . $promotion['join_policy']) ?></span>
                                             <?php endif; ?>
