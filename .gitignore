@@ -1,5 +1,4 @@
 .idea
-app/dCaptcha
 /uploads
 vendor
 app/.maintenance
