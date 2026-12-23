@@ -1,6 +1,7 @@
 <?php
 
 use CampusDrive\Infrastructure\Database\LogRepository;
+use CampusDrive\Infrastructure\Database\RateLimitRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Security\PasswordPolicy;
 
@@ -46,6 +47,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = t('password_reset_invalid');
     } else {
         (new LogRepository())->logPasswordReset($resetUserId);
+        // The owner of a locked account can sign in at once with the new password.
+        (new RateLimitRepository())->clear('login_account', (string) $resetUserId);
         header('Location: reset_password.php?success=1');
         exit;
     }

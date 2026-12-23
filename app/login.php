@@ -1,5 +1,6 @@
 <?php
 use CampusDrive\Infrastructure\Database\LogRepository;
+use CampusDrive\Infrastructure\Database\RateLimitRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 
 require_once 'utils/db.php';
@@ -10,10 +11,18 @@ require_once 'utils/session.php';
 require_once 'utils/access.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
+require_once 'utils/captcha.php';
+
+serveCaptchaImage();
+
 $compose = json_decode(file_get_contents(__DIR__ . '/composer.json'), true);
 $appVersion = is_array($compose) ? ($compose['version'] ?? '') : '';
 $message = '';
 $error = '';
+$email = '';
+$limits = new RateLimitRepository();
+$network = RateLimitRepository::network();
+$captchaRequired = $limits->count('login_network', $network) >= RateLimitRepository::LOGIN_NETWORK_CAPTCHA;
 // Where to go after signing in (the invitation page), kept across the form and the error redirections.
 $returnPath = safeReturnPath($_GET['next'] ?? null);
 $nextQuery = $returnPath === null ? '' : 'next=' . urlencode($returnPath);
@@ -61,9 +70,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $email = inputString($_POST, 'email');
-    $user = $userRepository->loginUser($email, inputString($_POST, 'password'));
+    // The account rather than the address typed: several spellings can lead to the same account. An unknown
+    // address is limited in the same way, so that the answer does not reveal whether it is registered.
+    $account = $userRepository->findIdByEmail($email) ?? $email;
+    $accountAttempts = $limits->hit('login_account', $account, RateLimitRepository::LOGIN_WINDOW);
+    $networkAttempts = $limits->hit('login_network', $network, RateLimitRepository::LOGIN_WINDOW);
+    $locked = $accountAttempts > RateLimitRepository::LOGIN_ACCOUNT_MAX;
+    $captchaExpected = $accountAttempts > RateLimitRepository::LOGIN_ACCOUNT_CAPTCHA
+        || $networkAttempts > RateLimitRepository::LOGIN_NETWORK_CAPTCHA;
+    $refused = $locked || ($captchaExpected && !(new Captcha())->checkCaptcha(trim(inputString($_POST, 'captcha'))));
+    $user = $refused ? null : $userRepository->loginUser($email, inputString($_POST, 'password'));
+    if ($refused || $user !== null) {
+        // Only wrong passwords count.
+        $limits->release('login_account', $account);
+        $limits->release('login_network', $network);
+    }
+    // Shown with the answer to the last attempt that did not need it.
+    $captchaRequired = $accountAttempts >= RateLimitRepository::LOGIN_ACCOUNT_CAPTCHA
+        || $networkAttempts >= RateLimitRepository::LOGIN_NETWORK_CAPTCHA;
 
-    if ($user !== null) {
+    if ($refused) {
+        $logRepository->logLogin(false, null, $email);
+        $error = t($locked ? 'login_locked' : (inputString($_POST, 'captcha') === '' ? 'captcha_required' : 'captcha_invalid'));
+    } elseif ($user !== null) {
         if (isset($user['error'])) {
             $logRepository->logLogin(false, null, $email);
             header('Location: login.php?error=' . urlencode($user['error']) . ($nextQuery === '' ? '' : '&' . $nextQuery));
@@ -128,12 +157,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <form method="POST" action="login.php<?= $nextQuery === '' ? '' : '?' . htmlspecialchars($nextQuery, ENT_QUOTES, 'UTF-8') ?>">
                         <div class="mb-3">
                             <label for="email" class="form-label"><?= t('email') ?></label>
-                            <input type="email" class="form-control" id="email" name="email" required>
+                            <input type="email" class="form-control" id="email" name="email" value="<?= htmlspecialchars($email, ENT_QUOTES, 'UTF-8') ?>" required>
                         </div>
                         <div class="mb-4">
                             <label for="password" class="form-label"><?= t('password') ?></label>
                             <input type="password" class="form-control" id="password" name="password" required>
                         </div>
+                        <?= $captchaRequired ? captchaField('login.php') : '' ?>
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
                         <input type="hidden" name="action" value="login">
                         <button type="submit" class="btn btn-primary w-100"><?= t('sign_in') ?></button>

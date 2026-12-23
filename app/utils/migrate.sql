@@ -299,3 +299,11 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
     INDEX idx_password_reset_tokens_user_id (user_id),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+-- Attempts counted by RateLimitRepository.
+CREATE TABLE IF NOT EXISTS rate_limits (
+    limit_key CHAR(64) PRIMARY KEY,
+    hits INT UNSIGNED NOT NULL,
+    expires_at BIGINT NOT NULL,
+    INDEX idx_rate_limits_expires_at (expires_at)
+);

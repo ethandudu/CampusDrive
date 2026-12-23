@@ -51,6 +51,29 @@ final class ClientIpResolver
         return $remote;
     }
 
+    /** The visitor's address, with the proxies declared in the configuration. */
+    public static function fromRequest(): string
+    {
+        return self::resolve(
+            $_SERVER,
+            defined('TRUSTED_PROXIES') ? (array) TRUSTED_PROXIES : [],
+            defined('BEHIND_CLOUDFLARE') && BEHIND_CLOUDFLARE === true
+        );
+    }
+
+    /**
+     * What identifies a visitor's connection: the IPv4 address, or the /64 prefix of an IPv6 address (a single
+     * device can use any address of its /64).
+     */
+    public static function network(string $ip): string
+    {
+        $binary = @inet_pton($ip);
+        if ($binary === false || strlen($binary) !== 16) {
+            return $ip;
+        }
+        return inet_ntop(substr($binary, 0, 8) . str_repeat("\0", 8)) . '/64';
+    }
+
     /**
      * @param string[] $ranges
      */

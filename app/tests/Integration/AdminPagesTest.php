@@ -2,6 +2,7 @@
 
 namespace Tests\Integration;
 
+use CampusDrive\Infrastructure\Database\RateLimitRepository;
 use PDO;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\TestUniversity;
@@ -139,6 +140,69 @@ final class AdminPagesTest extends TestCase
         $this->assertStringContainsString('200', $headers[0]);
         $this->assertStringContainsString('Le code de vérification est incorrect.', $page);
         $this->assertStringContainsString('A message to keep</textarea>', $page);
+    }
+
+    /** Posts a sign-in and returns the headers and the page. */
+    private function attemptLogin(string $email, string $password): array
+    {
+        [, $page] = $this->request('login.php');
+        preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+        return $this->request('login.php', ['csrf_token' => $match[1], 'action' => 'login', 'email' => $email, 'password' => $password]);
+    }
+
+    public function testTooManyWrongPasswordsOnlyAffectTheAccountTargeted(): void
+    {
+        [$targetId, $target] = $this->createUser('student');
+        [, $neighbour] = $this->createUser('student');
+        $limits = new RateLimitRepository($this->db);
+        for ($i = 1; $i < RateLimitRepository::LOGIN_ACCOUNT_CAPTCHA; $i++) {
+            $limits->hit('login_account', $targetId, RateLimitRepository::LOGIN_WINDOW);
+        }
+
+        // The last attempt without a captcha; the answer shows the captcha asked from now on.
+        [, $page] = $this->attemptLogin(strtoupper($target), 'Wrong123!');
+        $this->assertStringContainsString('name="captcha"', $page);
+        [$headers, $page] = $this->attemptLogin($target, 'Password123!');
+        $this->assertStringContainsString('200', $headers[0]);
+        $this->assertStringContainsString('recopiez aussi le code', $page);
+        $this->assertSame(RateLimitRepository::LOGIN_ACCOUNT_CAPTCHA, $limits->count('login_account', $targetId));
+
+        // Another student behind the same IP address signs in as usual.
+        $this->cookie = '';
+        [, $page] = $this->request('login.php');
+        $this->assertStringNotContainsString('name="captcha"', $page);
+        $this->login($neighbour);
+
+        while ($limits->hit('login_account', $targetId, RateLimitRepository::LOGIN_WINDOW) < RateLimitRepository::LOGIN_ACCOUNT_MAX);
+        $this->cookie = '';
+        [, $page] = $this->attemptLogin($target, 'Password123!');
+        $this->assertStringContainsString('Trop d’essais sur ce compte', $page);
+
+        // The owner gets back in at once by resetting the password.
+        $token = bin2hex(random_bytes(32));
+        $this->db->prepare('INSERT INTO password_reset_tokens (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
+            ->execute([hash('sha256', $token), $targetId, time() + 60]);
+        [, $page] = $this->request('reset_password.php?token=' . $token);
+        preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+        $this->request('reset_password.php', ['csrf_token' => $match[1], 'token' => $token, 'password' => 'Password123!', 'confirm_password' => 'Password123!']);
+        $this->login($target);
+    }
+
+    public function testPasswordResetEmailsAreLimitedPerAccount(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        $limits = new RateLimitRepository($this->db);
+        for ($i = 0; $i < RateLimitRepository::EMAIL_ADDRESS_MAX; $i++) {
+            $limits->hit('reset_address', $userId, RateLimitRepository::EMAIL_WINDOW);
+        }
+        [, $page] = $this->request('forgot_password.php');
+        preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+        [$headers] = $this->request('forgot_password.php', ['csrf_token' => $match[1], 'email' => $email]);
+        // Same answer as usual, but no link was created.
+        $this->assertContains('Location: forgot_password.php?sent=1', $headers);
+        $stmt = $this->db->prepare('SELECT COUNT(*) FROM password_reset_tokens WHERE user_id = ?');
+        $stmt->execute([$userId]);
+        $this->assertSame(0, (int) $stmt->fetchColumn());
     }
 
     public function testAuthorizationCsrfAndManagementActions(): void

@@ -134,6 +134,14 @@ CREATE TABLE jobs (
     KEY idx_queue (status, run_after)
 );
 
+-- Attempts counted by RateLimitRepository.
+CREATE TABLE rate_limits (
+    limit_key CHAR(64) PRIMARY KEY,
+    hits INT UNSIGNED NOT NULL,
+    expires_at BIGINT NOT NULL,
+    INDEX idx_rate_limits_expires_at (expires_at)
+);
+
 CREATE TABLE settings (
     setting_key VARCHAR(255) UNIQUE NOT NULL PRIMARY KEY ,
     value TEXT NOT NULL

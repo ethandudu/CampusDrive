@@ -3,6 +3,7 @@
 namespace Tests\Integration;
 
 use CampusDrive\Infrastructure\Database\DatabaseConnection;
+use CampusDrive\Infrastructure\Database\RateLimitRepository;
 use CampusDrive\Infrastructure\Database\RetentionRepository;
 use PDO;
 use PHPUnit\Framework\TestCase;
@@ -77,8 +78,16 @@ final class RetentionRepositoryTest extends TestCase
                 ->execute([$id, $this->userId, $status]);
         }
 
+        $limits = new RateLimitRepository($this->pdo);
+        $limits->hit('retention', "old_$tag", -60);
+        $limits->hit('retention', "current_$tag", 60);
+        $key = static fn(string $name): string => hash('sha256', "retention|{$name}_$tag");
+
         try {
             $deleted = (new RetentionRepository($this->pdo))->purge();
+            $counters = $this->pdo->prepare('SELECT limit_key FROM rate_limits WHERE limit_key IN (?, ?)');
+            $counters->execute([$key('old'), $key('current')]);
+            $this->assertSame([$key('current')], $counters->fetchAll(PDO::FETCH_COLUMN));
             $this->assertGreaterThanOrEqual(1, $deleted['logs']);
             $this->assertGreaterThanOrEqual(2, $deleted['invitations']);
             $this->assertGreaterThanOrEqual(1, $deleted['join_requests']);

@@ -45,11 +45,7 @@ final class LogRepository extends DatabaseRepository
 
     private function clientIp(): string
     {
-        return substr(ClientIpResolver::resolve(
-            $_SERVER,
-            defined('TRUSTED_PROXIES') ? (array) TRUSTED_PROXIES : [],
-            defined('BEHIND_CLOUDFLARE') && BEHIND_CLOUDFLARE === true
-        ), 0, 45);
+        return substr(ClientIpResolver::fromRequest(), 0, 45);
     }
 
     /**

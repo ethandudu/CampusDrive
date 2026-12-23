@@ -1,5 +1,6 @@
 <?php
 
+use CampusDrive\Infrastructure\Database\RateLimitRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 
 require_once 'utils/db.php';
@@ -33,11 +34,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         die(t('security_error'));
     }
     $password = $_POST['password'] ?? '';
-    if (is_string($password) && $users->activateUser($token, $password)) {
+    if ((new RateLimitRepository())->hit('activation', $token, RateLimitRepository::LOGIN_WINDOW) > RateLimitRepository::ACTIVATION_MAX) {
+        $error = t('activation_locked');
+    } elseif (is_string($password) && $users->activateUser($token, $password)) {
         header('Location: login.php?activated=1');
         exit;
+    } else {
+        $error = t('activation_wrong_password');
     }
-    $error = t('activation_wrong_password');
 }
 function activationEscape(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
 ?>

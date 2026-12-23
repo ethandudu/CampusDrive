@@ -1,4 +1,7 @@
 <?php
+
+use CampusDrive\Infrastructure\Database\RateLimitRepository;
+
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
@@ -34,6 +37,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Votre consentement au traitement de votre message est nécessaire.';
     } elseif (!$captcha->checkCaptcha(trim(inputString($_POST, 'captcha')))) {
         $error = 'Le code de vérification est incorrect.';
+    } elseif (($limits = new RateLimitRepository())->hit('contact_sender', $email, RateLimitRepository::EMAIL_WINDOW) > RateLimitRepository::EMAIL_ADDRESS_MAX
+        || $limits->hit('contact_network', RateLimitRepository::network(), RateLimitRepository::EMAIL_WINDOW) > RateLimitRepository::CONTACT_NETWORK_MAX) {
+        $error = 'Trop de messages envoyés. Réessayez dans une heure, ou écrivez-nous directement à ' . MAIL_FROM . '.';
     } else {
         $contactEmail = contactNotificationEmailTemplate($name, $email, $subject, $content);
         if ((new Mailer())->sendMail(MAIL_FROM, $contactEmail['subject'], $contactEmail['body'])) {

@@ -4,6 +4,7 @@ use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\InvitationRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
+use CampusDrive\Infrastructure\Database\RateLimitRepository;
 use CampusDrive\Infrastructure\Database\UniversityRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Security\PasswordPolicy;
@@ -104,6 +105,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = t('invitation_email_mismatch');
     }
 
+    $limits = new RateLimitRepository();
+    if (!$error && $limits->hit('register_network', RateLimitRepository::network(), RateLimitRepository::EMAIL_WINDOW) > RateLimitRepository::REGISTER_NETWORK_MAX) {
+        $error = t('too_many_requests');
+    }
+
     if (!$error) {
         try {
             // The invitation link proves the address: no activation email. Without one, the account is
@@ -114,8 +120,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // account and tell the real owner by email instead.
             if ($userRepository->isEmailRegistered($email)) {
                 $logRepository->logRegister(false, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
-                $accountExistsEmail = accountExistsEmailTemplate($email, rtrim(APP_BASE_URL, '/') . '/login.php');
-                (new Mailer)->sendMail(strtolower($email), $accountExistsEmail['subject'], $accountExistsEmail['body']);
+                if ($limits->hit('register_address', $email, RateLimitRepository::EMAIL_WINDOW) <= RateLimitRepository::EMAIL_ADDRESS_MAX) {
+                    $accountExistsEmail = accountExistsEmailTemplate($email, rtrim(APP_BASE_URL, '/') . '/login.php');
+                    (new Mailer)->sendMail(strtolower($email), $accountExistsEmail['subject'], $accountExistsEmail['body']);
+                }
                 header('Location: login.php?registered=' . ($invited ? '1' : '2'));
                 exit;
             }
