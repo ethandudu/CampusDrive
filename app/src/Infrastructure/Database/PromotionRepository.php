@@ -231,6 +231,24 @@ final class PromotionRepository extends DatabaseRepository
         }
     }
 
+    /**
+     * The promotions the hub shows to $userId: active, visible and of $universityId, by name. Only what a
+     * non-member may see (name, description, join policy, member count), plus whether $userId is a member.
+     */
+    public function listForHub(string $universityId, string $userId): array
+    {
+        $stmt = $this->connection()->prepare(
+            "SELECT p.id, p.name, p.description, p.join_policy,
+                    (SELECT COUNT(*) FROM promotion_members m WHERE m.promotion_id = p.id) AS member_count,
+                    EXISTS (SELECT 1 FROM promotion_members m WHERE m.promotion_id = p.id AND m.user_id = ?) AS is_member
+             FROM promotions p
+             WHERE p.university_id = ? AND p.status = 'active' AND p.visibility = 'visible'
+             ORDER BY p.name, p.id"
+        );
+        $stmt->execute([$userId, $universityId]);
+        return array_map(static fn(array $row): array => ['member_count' => (int) $row['member_count'], 'is_member' => (bool) $row['is_member']] + $row, $stmt->fetchAll());
+    }
+
     public function renameForAdmin(string $promotionId, string $name): void
     {
         $name = trim($name);

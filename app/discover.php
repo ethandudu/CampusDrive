@@ -53,6 +53,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $myPromotions = $memberships->listForUser($userId);
 $pendingRequest = $promotions->getPendingRequest($userId);
 $university = (new UniversityRepository())->findForUser($userId);
+// The visible promotions of the user's university; none without a university.
+$search = isset($_GET['q']) && is_string($_GET['q']) ? mb_substr(trim($_GET['q']), 0, 255) : '';
+$hubPromotions = $university === null ? [] : $promotions->listForHub((string) $university['id'], $userId);
+if ($search !== '') {
+    $hubPromotions = array_values(array_filter($hubPromotions, static fn(array $p): bool
+        => mb_stripos(html_entity_decode((string) $p['name'], ENT_QUOTES, 'UTF-8') . ' ' . (string) $p['description'], $search, 0, 'UTF-8') !== false));
+}
 function hubEscape(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
 ?>
 <!DOCTYPE html>
@@ -116,13 +123,48 @@ function hubEscape(string $value): string { return htmlspecialchars($value, ENT_
     </section>
 
     <div class="row g-4">
-        <div class="col-md-6">
+        <div class="col-lg-8">
             <section class="card shadow-sm h-100" id="join-promotion">
                 <div class="card-header bg-white fw-bold"><?= t('join_promotion') ?></div>
-                <div class="card-body"><p class="mb-0"><?= t('join_promotion_help') ?></p></div>
+                <div class="card-body">
+                    <p><?= t('join_promotion_help') ?></p>
+                    <?php if ($university !== null): ?>
+                        <form method="GET" action="discover.php" class="input-group mb-3">
+                            <input type="search" name="q" class="form-control" value="<?= hubEscape($search) ?>" aria-label="<?= hubEscape(t('hub_search')) ?>" placeholder="<?= hubEscape(t('hub_search')) ?>">
+                            <button type="submit" class="btn btn-secondary"><?= t('search') ?></button>
+                            <?php if ($search !== ''): ?><a href="discover.php" class="btn btn-outline-secondary"><?= t('admin_clear_search') ?></a><?php endif; ?>
+                        </form>
+                    <?php endif; ?>
+                    <?php if (!$hubPromotions): ?>
+                        <p class="text-muted mb-0" id="hub-empty"><?= t($search !== '' ? 'no_results' : 'hub_no_promotions') ?></p>
+                    <?php else: ?>
+                        <ul class="list-group" id="hub-promotions">
+                            <?php foreach ($hubPromotions as $promotion): ?>
+                                <li class="list-group-item" data-promotion="<?= hubEscape((string) $promotion['id']) ?>">
+                                    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                                        <div>
+                                            <strong><?= hubEscape(html_entity_decode((string) $promotion['name'], ENT_QUOTES, 'UTF-8')) ?></strong>
+                                            <span class="text-muted small ms-2"><?= t('hub_member_count', ['count' => $promotion['member_count']]) ?></span>
+                                            <?php if ($promotion['description'] !== null): ?>
+                                                <p class="mb-0 small" style="white-space: pre-line"><?= hubEscape((string) $promotion['description']) ?></p>
+                                            <?php endif; ?>
+                                        </div>
+                                        <div class="text-end">
+                                            <?php if ($promotion['is_member']): ?>
+                                                <a class="btn btn-primary btn-sm" href="student.php?promotion=<?= hubEscape(urlencode((string) $promotion['id'])) ?>"><?= t('open_promotion') ?></a>
+                                            <?php else: ?>
+                                                <span class="badge bg-light text-dark border"><?= t('hub_join_' . $promotion['join_policy']) ?></span>
+                                            <?php endif; ?>
+                                        </div>
+                                    </div>
+                                </li>
+                            <?php endforeach; ?>
+                        </ul>
+                    <?php endif; ?>
+                </div>
             </section>
         </div>
-        <div class="col-md-6">
+        <div class="col-lg-4">
             <section class="card shadow-sm h-100 border-primary" id="request-promotion">
                 <div class="card-header bg-primary text-white fw-bold"><?= t('request_promotion') ?></div>
                 <div class="card-body">

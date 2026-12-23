@@ -1051,4 +1051,53 @@ final class AdminPagesTest extends TestCase
             ['user_id' => $adminId, 'details' => 'promotion: Private & co (' . $this->promotionId . ') · visibility: visible · join: open'],
         ], $logs->fetchAll());
     }
+
+    public function testHubListsOnlyTheVisibleActivePromotionsOfTheUniversity(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        [$otherId, $otherEmail] = $this->createUser('student');
+        $tag = bin2hex(random_bytes(4));
+        $university = TestUniversity::forDomain($this->db);
+        $elsewhere = TestUniversity::forDomain($this->db, 'hub-elsewhere.test');
+        $insert = $this->db->prepare('INSERT INTO promotions (id, name, status, university_id, description, visibility, join_policy) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $ids = [];
+        foreach ([
+            'open' => ["Hub open $tag", 'active', $university, "<b>Welcome</b>\nSecond line", 'visible', 'open'],
+            'mine' => ["Hub mine $tag", 'active', $university, null, 'visible', 'request'],
+            'invite' => ["Hub invite $tag", 'active', $university, null, 'visible', 'invite'],
+            'hidden' => ["Hub hidden $tag", 'active', $university, null, 'hidden', 'invite'],
+            'pending' => ["Hub pending $tag", 'pending', $university, null, 'visible', 'open'],
+            'elsewhere' => ["Hub elsewhere $tag", 'active', $elsewhere, null, 'visible', 'open'],
+        ] as $key => $row) {
+            $ids[$key] = $this->db->query('SELECT UUID()')->fetchColumn();
+            $insert->execute([$ids[$key], ...$row]);
+        }
+        $member = $this->db->prepare("INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, 'member')");
+        $member->execute([$ids['mine'], $userId]);
+        $member->execute([$ids['open'], $otherId]);
+
+        try {
+            $this->login($email);
+            [, $page] = $this->request('discover.php?q=' . $tag);
+            preg_match_all('/data-promotion="([^"]+)"/', $page, $listed);
+            $this->assertSame([$ids['invite'], $ids['mine'], $ids['open']], $listed[1], 'active, visible, same university, by name');
+            $this->assertStringContainsString('&lt;b&gt;Welcome&lt;/b&gt;', $page);
+            $this->assertStringContainsString('1 membre(s)', $page);
+            $this->assertStringNotContainsString($otherEmail, $page, 'no member address');
+            $this->assertStringContainsString('href="student.php?promotion=' . $ids['mine'] . '"', $page);
+            $this->assertStringContainsString('Adhésion libre', $page);
+            $this->assertStringContainsString('Sur invitation', $page);
+
+            [, $page] = $this->request('discover.php?q=' . urlencode("open $tag"));
+            preg_match_all('/data-promotion="([^"]+)"/', $page, $listed);
+            $this->assertSame([$ids['open']], $listed[1]);
+            [, $page] = $this->request('discover.php?q=' . urlencode('Second line'));
+            $this->assertStringContainsString('data-promotion="' . $ids['open'] . '"', $page, 'the search covers the description');
+            [, $page] = $this->request('discover.php?q=nothing-' . $tag);
+            $this->assertStringContainsString('id="hub-empty"', $page);
+        } finally {
+            $this->db->prepare('DELETE FROM promotions WHERE id IN (?, ?, ?, ?, ?, ?)')->execute(array_values($ids));
+            $this->db->prepare('DELETE FROM universities WHERE id = ?')->execute([$elsewhere]);
+        }
+    }
 }
