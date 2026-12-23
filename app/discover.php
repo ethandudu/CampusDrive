@@ -115,20 +115,7 @@ function hubEscape(string $value): string { return htmlspecialchars($value, ENT_
     <link rel="icon" type="image/png" href="assets/favicon.ico">
 </head>
 <body class="bg-light">
-<nav class="navbar navbar-dark bg-primary mb-4 shadow">
-    <div class="container">
-        <span class="navbar-brand mb-0 h1"><?= t('hub') ?></span>
-        <img src="assets/img/campusdrivewhite.webp" alt="Logo" class="img-fluid" style="max-height: 50px;">
-        <div>
-            <a href="discover.php" class="btn btn-light btn-sm me-2"><?= t('hub') ?></a>
-            <a href="settings.php" class="btn btn-outline-light btn-sm me-2"><?= t('settings') ?></a>
-            <form method="POST" action="logout.php" class="d-inline">
-                <input type="hidden" name="csrf_token" value="<?= hubEscape($_SESSION['csrf_token']) ?>">
-                <button type="submit" class="btn btn-outline-danger btn-sm"><?= t('logout') ?></button>
-            </form>
-        </div>
-    </div>
-</nav>
+<?php $headerPage = 'hub'; require 'utils/app_header.php'; ?>
 <main class="container">
     <?php if ($error): ?><div class="alert alert-danger"><?= hubEscape($error) ?></div><?php endif; ?>
     <?php if ($success): ?><div class="alert alert-success"><?= hubEscape($success) ?></div><?php endif; ?>

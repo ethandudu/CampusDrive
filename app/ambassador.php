@@ -280,22 +280,7 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
     <link rel="icon" type="image/png" href="assets/favicon.ico">
 </head>
 <body class="bg-light">
-<nav class="navbar navbar-dark bg-success mb-4 shadow">
-    <div class="container">
-        <span class="navbar-brand mb-0 h1"><?= t('ambassador_area') ?> (<?= htmlspecialchars($promo['name']) ?>)</span>
-        <img src="assets/img/campusdrivewhite.webp" alt="Logo" class="img-fluid" style="max-height: 50px;">
-        <div>
-            <a href="student.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" class="btn btn-outline-light btn-sm me-2"><?= t('home') ?></a>
-            <a href="ambassador.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" class="btn btn-light btn-sm me-2"><?= t('ambassador_area') ?></a>
-            <a href="discover.php" class="btn btn-outline-light btn-sm me-2"><?= t('hub') ?></a>
-            <a href="settings.php" class="btn btn-outline-light btn-sm me-2"><?= t('settings') ?></a>
-            <form method="POST" action="logout.php" class="d-inline">
-                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                <button type="submit" class="btn btn-outline-danger btn-sm"><?= t('logout') ?></button>
-            </form>
-        </div>
-    </div>
-</nav>
+<?php $headerPage = 'ambassador'; $headerPromotion = $promo; $headerRole = MembershipRepository::ROLE_AMBASSADOR; require 'utils/app_header.php'; ?>
 
 <div class="container">
     <div class="row">

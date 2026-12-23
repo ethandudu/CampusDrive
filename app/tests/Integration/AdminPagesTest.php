@@ -1256,4 +1256,50 @@ final class AdminPagesTest extends TestCase
         [, $body] = $this->request($page);
         $this->assertStringContainsString('Aucune demande en attente.', $body);
     }
+
+    public function testEverySignedInPageHasTheSameBannerWithTheCurrentPageHighlighted(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        [, $adminEmail] = $this->createUser('admin');
+        $university = TestUniversity::forDomain($this->db);
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->otherPromotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $insert = $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, ?, 'active', ?)");
+        $insert->execute([$this->promotionId, 'Banner & co', $university]);
+        $insert->execute([$this->otherPromotionId, 'Banner other', $university]);
+        $member = $this->db->prepare('INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, ?)');
+        $member->execute([$this->promotionId, $userId, 'ambassador']);
+        $member->execute([$this->otherPromotionId, $userId, 'member']);
+        $query = '?promotion=' . urlencode($this->promotionId);
+        $banner = function (string $page): array {
+            [, $body] = $this->request($page);
+            $this->assertSame(1, preg_match('/<nav class="navbar navbar-dark (bg-[a-z]+)[^"]*" id="app-header">(.*?)<\/nav>/s', $body, $match), $page);
+            preg_match_all('/<a href="([^"?]+)[^"]*" class="btn (btn-light|btn-outline-light)/', $match[2], $links);
+            $current = array_values(array_map(static fn(int $i): string => $links[1][$i], array_keys($links[2], 'btn-light', true)));
+            $this->assertStringContainsString('class="btn btn-outline-danger btn-sm">', $match[2], $page);
+            return ['colour' => $match[1], 'links' => $links[1], 'current' => $current, 'html' => $match[2]];
+        };
+
+        $this->login($email);
+        $promotionLinks = ['student.php', 'ambassador.php', 'discover.php', 'settings.php'];
+        $student = $banner('student.php' . $query);
+        $this->assertSame(['colour' => 'bg-primary', 'links' => $promotionLinks, 'current' => ['student.php']], array_slice($student, 0, 3));
+        $this->assertStringContainsString('Banner &amp; co', $student['html']);
+        $this->assertStringNotContainsString('&amp;amp;', $student['html']);
+        $this->assertStringContainsString('id="promotion-switcher"', $student['html']);
+        $ambassador = $banner('ambassador.php' . $query);
+        $this->assertSame(['colour' => 'bg-success', 'links' => $promotionLinks, 'current' => ['ambassador.php']], array_slice($ambassador, 0, 3));
+        $this->assertStringContainsString('Banner &amp; co', $ambassador['html']);
+        $this->assertStringContainsString('id="promotion-switcher"', $ambassador['html']);
+        $this->assertSame(['colour' => 'bg-primary', 'links' => ['discover.php', 'settings.php'], 'current' => ['discover.php']], array_slice($banner('discover.php'), 0, 3));
+        $this->assertSame(['colour' => 'bg-primary', 'links' => ['discover.php', 'settings.php'], 'current' => ['settings.php']], array_slice($banner('settings.php'), 0, 3));
+        // A plain member of the other promotion: no ambassador link there.
+        $this->assertSame(['student.php', 'discover.php', 'settings.php'], $banner('student.php?promotion=' . urlencode($this->otherPromotionId))['links']);
+
+        $this->cookie = '';
+        $this->login($adminEmail);
+        $this->assertSame(['colour' => 'bg-dark', 'links' => ['discover.php', 'admin.php', 'settings.php'], 'current' => ['settings.php']], array_slice($banner('settings.php'), 0, 3));
+        $this->assertSame(['colour' => 'bg-dark', 'links' => ['discover.php', 'admin.php', 'settings.php'], 'current' => ['admin.php']], array_slice($banner('admin.php'), 0, 3));
+        $this->assertSame(['discover.php', 'admin.php', 'settings.php'], $banner('admin_users.php')['links']);
+    }
 }

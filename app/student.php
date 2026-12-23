@@ -1,9 +1,7 @@
 <?php
 use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\FileRepository;
-use CampusDrive\Infrastructure\Database\JoinRequestRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
-use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\SettingsRepository;
 use CampusDrive\Infrastructure\Queue\DatabaseJobQueue;
@@ -152,10 +150,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
 }
 
 $my_pending_files = $fileRepository->getUserPendingFiles((string) $user_id, $promo_id);
-$otherPromotions = array_values(array_filter(
-    (new MembershipRepository())->listForUser((string) $user_id),
-    static fn(array $p): bool => $p['status'] === 'active' && (string) $p['id'] !== $promo_id
-));
 if (!$my_pending_files) {
     $count_pending = 0;
     $my_pending_files = [['original_name' => t('no_pending_uploads')]];
@@ -172,35 +166,7 @@ if (!$my_pending_files) {
     <link rel="icon" type="image/png" href="assets/favicon.ico">
 </head>
 <body class="bg-light">
-<nav class="navbar navbar-dark bg-primary mb-4 shadow">
-    <div class="container">
-        <span class="navbar-brand mb-0 h1"><?= t('student_area') ?> · <?= htmlspecialchars(html_entity_decode((string) $promotion['name'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></span>
-        <img src="assets/img/campusdrivewhite.webp" alt="Logo" class="img-fluid" style="max-height: 50px;">
-        <div>
-            <a href="student.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" class="btn btn-light btn-sm me-2"><?= t('home') ?></a>
-            <?php if ($otherPromotions): ?>
-                <div class="dropdown d-inline-block me-2" id="promotion-switcher">
-                    <button class="btn btn-outline-light btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false"><?= t('switch_promotion') ?></button>
-                    <ul class="dropdown-menu">
-                        <?php foreach ($otherPromotions as $other): ?>
-                            <li><a class="dropdown-item" href="student.php?promotion=<?= htmlspecialchars(urlencode((string) $other['id']), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(html_entity_decode((string) $other['name'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></a></li>
-                        <?php endforeach; ?>
-                    </ul>
-                </div>
-            <?php endif; ?>
-            <?php if ($promotionRole === MembershipRepository::ROLE_AMBASSADOR): ?>
-                <?php $waitingRequests = (new JoinRequestRepository())->countPendingForAmbassador((string) $user_id)[$promo_id] ?? 0; ?>
-                <a href="ambassador.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" class="btn btn-outline-light btn-sm me-2"><?= t('ambassador_area') ?><?php if ($waitingRequests > 0): ?> <span class="badge bg-danger" title="<?= t('join_requests') ?>" data-waiting-requests><?= $waitingRequests ?></span><?php endif; ?></a>
-            <?php endif; ?>
-            <a href="discover.php" class="btn btn-outline-light btn-sm me-2"><?= t('hub') ?></a>
-            <a href="settings.php" class="btn btn-outline-light btn-sm me-2"><?= t('settings') ?></a>
-            <form method="POST" action="logout.php" class="d-inline">
-                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                <button type="submit" class="btn btn-outline-danger btn-sm"><?= t('logout') ?></button>
-            </form>
-        </div>
-    </div>
-</nav>
+<?php $headerPage = 'student'; $headerPromotion = $promotion; $headerRole = $promotionRole; require 'utils/app_header.php'; ?>
 
 <div class="container">
     <?php if ($adminAnnouncement !== null): ?>
