@@ -30,6 +30,8 @@ if ($refusal !== null) {
     die(t($refusal));
 }
 
+// A file is not a page: the policy of the pages (.htaccess) could stop the PDF reader of some browsers.
+header("Content-Security-Policy: frame-ancestors 'self'");
 $disposition = FileName::contentDisposition((string) $file['original_name'], (string) $file['file_path']);
 
 // Transition period: files not yet migrated to S3 are still read from the upload directory.

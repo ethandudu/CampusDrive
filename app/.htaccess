@@ -23,11 +23,19 @@ RewriteRule ^(?:composer\.(?:json|lock)|(?:package|webpack)\.json|\.env(?:\..*)?
 </FilesMatch>
 
 <IfModule mod_headers.c>
+    # "always" also covers the error pages. The copy sent by PHP (view.php) is removed first.
+    Header unset X-Content-Type-Options
     Header always set X-Content-Type-Options "nosniff"
     Header always set X-Frame-Options "SAMEORIGIN"
-    Header always set Referrer-Policy "strict-origin-when-cross-origin"
     Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
 
-    # HSTS is sent only after HTTPS is active.
+    # A page can send its own, stricter value: the pages opened from a secret link (activate.php,
+    # reset_password.php) never send their address, and view.php serves files, not pages.
+    Header setifempty Referrer-Policy "strict-origin-when-cross-origin"
+    # Everything comes from the site itself. 'unsafe-inline' is needed by the scripts and styles written in the
+    # pages, data: by the icons of Bootstrap.
+    Header setifempty Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+
+    # HSTS is sent only when Apache itself serves HTTPS. Behind a proxy that does it, set HSTS on the proxy.
     Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" "expr=%{HTTPS} == 'on'"
 </IfModule>

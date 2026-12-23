@@ -9,7 +9,8 @@ RUN apt-get update && apt-get install -y \
     && docker-php-ext-configure gd --with-freetype --with-jpeg \
     && docker-php-ext-install pdo pdo_mysql zip gd
 
-RUN a2enmod rewrite
+# headers: the security headers of app/.htaccess
+RUN a2enmod rewrite headers
 
 RUN echo "file_uploads = On\n" \
          "memory_limit = 256M\n" \
