@@ -13,6 +13,8 @@ final class LogRepository extends DatabaseRepository
     public const ACTION_MEMBERSHIP_ADDED = 'membership_added';
     public const ACTION_MEMBERSHIP_REMOVED = 'membership_removed';
     public const ACTION_MEMBERSHIP_ROLE_CHANGED = 'membership_role_changed';
+    public const ACTION_JOIN_REQUEST_SENT = 'join_request_sent';
+    public const ACTION_JOIN_REQUEST_CANCELLED = 'join_request_cancelled';
 
     public const STATUS_SUCCESS = 'success';
     public const STATUS_FAILURE = 'failure';
@@ -142,7 +144,7 @@ final class LogRepository extends DatabaseRepository
     }
 
     /**
-     * Records a membership change: $actorId performed it (the account itself when it joins or leaves), on
+     * Records a membership change, or a request to join: $actorId performed it (the account itself when it joins or leaves), on
      * $targetUserId in $promotionId; $role is the role given, if any. The details keep the promotion's name and
      * the account's address as they were, so the entry stays readable after a rename or a deletion.
      */

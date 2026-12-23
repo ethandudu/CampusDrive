@@ -1119,6 +1119,40 @@ final class AdminPagesTest extends TestCase
             $this->assertSame([['membership_added', $userId]], array_map(static fn(array $l): array => array_slice($l, 0, 2), $this->membershipLogs($ids['open'])));
             [, $page] = $this->request('discover.php?error=join_not_allowed');
             $this->assertStringContainsString('ses réglages ont peut-être changé', $page);
+
+            // Requests: the promotion on request offers one, which can be cancelled.
+            $this->db->prepare("UPDATE promotions SET join_policy = 'request' WHERE id = ?")->execute([$ids['invite']]);
+            [, $page] = $this->request('discover.php?q=' . $tag);
+            $this->assertSame(1, substr_count($page, 'value="request_join"'));
+            $request = fn(string $action, string $id): array => $this->request('discover.php', ['csrf_token' => $match[1], 'action' => $action, 'promotion_id' => $id]);
+            [$headers] = $request('request_join', $ids['hidden']);
+            $this->assertContains('Location: discover.php?error=join_not_allowed', $headers);
+            [$headers] = $request('request_join', $ids['invite']);
+            $this->assertContains('Location: discover.php?success=join_request_sent', $headers);
+            [$headers] = $request('request_join', $ids['invite']);
+            $this->assertContains('Location: discover.php?error=join_request_pending', $headers);
+            [$headers] = $request('request_join', $ids['mine']);
+            $this->assertContains('Location: student.php?promotion=' . $ids['mine'], $headers, 'already a member');
+            [, $page] = $this->request('discover.php?q=' . $tag . '&success=join_request_sent');
+            $this->assertStringContainsString('envoyée aux ambassadeurs', $page);
+            $this->assertStringContainsString('data-request="pending"', $page);
+            $this->assertSame(1, substr_count($page, 'value="cancel_join_request"'));
+            [$headers] = $request('cancel_join_request', $ids['invite']);
+            $this->assertContains('Location: discover.php?success=join_request_cancelled', $headers);
+            [, $page] = $this->request('discover.php?q=' . $tag);
+            $this->assertStringNotContainsString('data-request="pending"', $page);
+
+            // Declined recently: no button, the date of the next possible request.
+            $request('request_join', $ids['invite']);
+            $this->db->prepare("UPDATE join_requests SET status = 'rejected', decided_at = NOW() WHERE promotion_id = ? AND user_id = ?")->execute([$ids['invite'], $userId]);
+            [, $page] = $this->request('discover.php?q=' . $tag);
+            $this->assertStringContainsString('data-request="rejected"', $page);
+            $this->assertStringNotContainsString('value="request_join"', $page);
+            [$headers] = $request('request_join', $ids['invite']);
+            $this->assertContains('Location: discover.php?error=join_request_too_soon', $headers);
+            $logs = $this->db->prepare("SELECT action FROM logs WHERE action LIKE 'join\\_request\\_%' AND user_id = ? ORDER BY id");
+            $logs->execute([$userId]);
+            $this->assertSame(['join_request_sent', 'join_request_cancelled', 'join_request_sent'], $logs->fetchAll(PDO::FETCH_COLUMN));
         } finally {
             $this->db->prepare('DELETE FROM promotions WHERE id IN (?, ?, ?, ?, ?, ?)')->execute(array_values($ids));
             $this->db->prepare('DELETE FROM universities WHERE id = ?')->execute([$elsewhere]);

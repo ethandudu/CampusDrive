@@ -1,4 +1,5 @@
 <?php
+use CampusDrive\Infrastructure\Database\JoinRequestRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
@@ -21,11 +22,14 @@ $promotions = new PromotionRepository();
 $memberships = new MembershipRepository();
 
 // Only known keys reach t(): the translations may contain trusted HTML.
-$errorKeys = ['promotion_inactive', 'promotion_missing', 'join_not_allowed'];
+$errorKeys = ['promotion_inactive', 'promotion_missing', 'join_not_allowed', 'join_request_pending', 'join_request_too_soon'];
+$joinRequests = new JoinRequestRepository();
 $error = isset($_GET['error']) && is_string($_GET['error']) && in_array($_GET['error'], $errorKeys, true) ? t($_GET['error']) : '';
 $success = match ($_GET['success'] ?? '') {
     'promo_created' => t('promotion_request_success'),
     'promotion_left' => t('promotion_left'),
+    'join_request_sent' => t('join_request_sent'),
+    'join_request_cancelled' => t('join_request_cancelled'),
     default => '',
 };
 $requestedName = '';
@@ -50,6 +54,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header('Location: student.php?promotion=' . urlencode($joinId));
         exit;
     }
+    if (in_array($_POST['action'] ?? '', ['request_join', 'cancel_join_request'], true)) {
+        $joinId = is_string($_POST['promotion_id'] ?? null) ? $_POST['promotion_id'] : '';
+        if ($_POST['action'] === 'cancel_join_request') {
+            if ($joinRequests->cancel($joinId, $userId)) {
+                (new LogRepository())->logMembership(LogRepository::ACTION_JOIN_REQUEST_CANCELLED, $userId, $joinId, $userId);
+            }
+            header('Location: discover.php?success=join_request_cancelled');
+            exit;
+        }
+        try {
+            $joinRequests->request($joinId, $userId);
+            (new LogRepository())->logMembership(LogRepository::ACTION_JOIN_REQUEST_SENT, $userId, $joinId, $userId);
+            header('Location: discover.php?success=join_request_sent');
+        } catch (InvalidArgumentException $e) {
+            header($e->getMessage() === 'already_member'
+                ? 'Location: student.php?promotion=' . urlencode($joinId)
+                : 'Location: discover.php?error=' . (in_array($e->getMessage(), $errorKeys, true) ? $e->getMessage() : 'join_not_allowed'));
+        }
+        exit;
+    }
     if (($_POST['action'] ?? '') === 'request_promotion') {
         $requestedName = is_string($_POST['promo_name'] ?? null) ? $_POST['promo_name'] : '';
         try {
@@ -72,6 +96,7 @@ $university = (new UniversityRepository())->findForUser($userId);
 // The visible promotions of the user's university; none without a university.
 $search = isset($_GET['q']) && is_string($_GET['q']) ? mb_substr(trim($_GET['q']), 0, 255) : '';
 $hubPromotions = $university === null ? [] : $promotions->listForHub((string) $university['id'], $userId);
+$myRequests = $joinRequests->forUser($userId);
 if ($search !== '') {
     $hubPromotions = array_values(array_filter($hubPromotions, static fn(array $p): bool
         => mb_stripos(html_entity_decode((string) $p['name'], ENT_QUOTES, 'UTF-8') . ' ' . (string) $p['description'], $search, 0, 'UTF-8') !== false));
@@ -166,8 +191,27 @@ function hubEscape(string $value): string { return htmlspecialchars($value, ENT_
                                             <?php endif; ?>
                                         </div>
                                         <div class="text-end">
+                                            <?php $joinRequest = $myRequests[(string) $promotion['id']] ?? null; ?>
                                             <?php if ($promotion['is_member']): ?>
                                                 <a class="btn btn-primary btn-sm" href="student.php?promotion=<?= hubEscape(urlencode((string) $promotion['id'])) ?>"><?= t('open_promotion') ?></a>
+                                            <?php elseif (($joinRequest['status'] ?? null) === JoinRequestRepository::STATUS_PENDING): ?>
+                                                <span class="badge bg-warning text-dark d-block mb-1" data-request="pending"><?= t('join_request_waiting') ?></span>
+                                                <form method="POST" action="discover.php">
+                                                    <input type="hidden" name="csrf_token" value="<?= hubEscape($_SESSION['csrf_token']) ?>">
+                                                    <input type="hidden" name="action" value="cancel_join_request">
+                                                    <input type="hidden" name="promotion_id" value="<?= hubEscape((string) $promotion['id']) ?>">
+                                                    <button type="submit" class="btn btn-outline-secondary btn-sm"><?= t('join_request_cancel') ?></button>
+                                                </form>
+                                            <?php elseif ($promotion['join_policy'] === 'request' && ($joinRequest['can_ask_again_at'] ?? null) !== null): ?>
+                                                <span class="badge bg-danger" data-request="rejected"><?= t('join_request_rejected') ?></span>
+                                                <small class="text-muted d-block"><?= t('join_request_again_on', ['date' => date('d/m/Y H:i', strtotime((string) $joinRequest['can_ask_again_at']))]) ?></small>
+                                            <?php elseif ($promotion['join_policy'] === 'request'): ?>
+                                                <form method="POST" action="discover.php">
+                                                    <input type="hidden" name="csrf_token" value="<?= hubEscape($_SESSION['csrf_token']) ?>">
+                                                    <input type="hidden" name="action" value="request_join">
+                                                    <input type="hidden" name="promotion_id" value="<?= hubEscape((string) $promotion['id']) ?>">
+                                                    <button type="submit" class="btn btn-outline-primary btn-sm"><?= t('join_request_send') ?></button>
+                                                </form>
                                             <?php elseif ($promotion['join_policy'] === 'open'): ?>
                                                 <form method="POST" action="discover.php">
                                                     <input type="hidden" name="csrf_token" value="<?= hubEscape($_SESSION['csrf_token']) ?>">

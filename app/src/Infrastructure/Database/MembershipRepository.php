@@ -124,7 +124,8 @@ final class MembershipRepository extends DatabaseRepository
     }
 
     /**
-     * Adds a user to a promotion. A user who already belongs to it keeps their role.
+     * Adds a user to a promotion. A user who already belongs to it keeps their role. A request of theirs to
+     * join it, still waiting, is closed as approved: they are in, whichever way they came.
      *
      * @return bool true if the user was added, false if they already belonged to the promotion
      * @throws InvalidArgumentException 'invalid_membership_role'
@@ -134,7 +135,14 @@ final class MembershipRepository extends DatabaseRepository
         self::assertRole($role);
         $stmt = $this->connection()->prepare('INSERT IGNORE INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, ?)');
         $stmt->execute([$promotionId, $userId, $role]);
-        return $stmt->rowCount() === 1;
+        if ($stmt->rowCount() !== 1) {
+            return false;
+        }
+        $this->connection()->prepare(
+            "UPDATE join_requests SET status = 'approved', decided_at = CURRENT_TIMESTAMP
+             WHERE promotion_id = ? AND user_id = ? AND status = 'pending'"
+        )->execute([$promotionId, $userId]);
+        return true;
     }
 
     /**
