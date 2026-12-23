@@ -42,7 +42,7 @@ $error = '';
 
 // Only known message keys are translated: the translations may contain trusted HTML,
 // so arbitrary user input must never reach t().
-$allowedErrorKeys = ['invalid_email_domain', 'invite_other_university', 'email_already_invited', 'file_access_denied', 'folder_creation_failed'];
+$allowedErrorKeys = ['invalid_email_domain', 'invite_other_university', 'invite_already_member', 'email_already_invited', 'file_access_denied', 'folder_creation_failed'];
 $allowedSuccessKeys = ['invitation_deleted', 'file_renamed', 'invitation_sent'];
 
 if (isset($_GET['error']) && is_string($_GET['error']) && in_array($_GET['error'], $allowedErrorKeys, true)) {
@@ -256,10 +256,15 @@ $invitations = $invitationRepository->getPromotionInvitations($promotionId);
                                     <tr>
                                         <td><?= htmlspecialchars($inv['email']) ?></td>
                                         <td>
-                                            <?php if ($inv['is_used']): ?>
-                                                <span class="badge bg-secondary"><?= t('registered') ?></span>
+                                            <?php if ($inv['state'] === 'used'): ?>
+                                                <span class="badge bg-secondary"><?= t('invitation_state_used') ?></span>
+                                            <?php elseif ($inv['state'] === 'expired'): ?>
+                                                <span class="badge bg-danger"><?= t('invitation_state_expired') ?></span>
                                             <?php else: ?>
                                                 <span class="badge bg-warning text-dark"><?= t('pending') ?></span>
+                                                <?php if ($inv['expires_at'] !== null): ?>
+                                                    <small class="text-muted d-block"><?= t('invitation_expires_on', ['date' => date('d/m/Y H:i', strtotime($inv['expires_at']))]) ?></small>
+                                                <?php endif; ?>
                                             <?php endif; ?>
                                         </td>
                                         <td data-sort-value="<?= strtotime($inv['created_at']) ?>"><?= date('d/m/Y H:i', strtotime($inv['created_at'])) ?></td>
@@ -267,7 +272,10 @@ $invitations = $invitationRepository->getPromotionInvitations($promotionId);
                                             <form method="POST" class="d-inline">
                                                 <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
                                                 <input type="hidden" name="invitation_id" value="<?= $inv['id'] ?>">
-                                                <?php if (!$inv['is_used']): ?>
+                                                <?php if ($inv['state'] === 'expired'): ?>
+                                                    <button type="submit" name="invite_email" value="<?= htmlspecialchars($inv['email'], ENT_QUOTES, 'UTF-8') ?>" class="btn btn-sm btn-outline-success"><?= t('invitation_resend') ?></button>
+                                                <?php endif; ?>
+                                                <?php if ($inv['state'] !== 'used'): ?>
                                                     <button type="submit" name="action" value="delete" class="btn btn-sm btn-danger" onclick="return confirm('<?= t('delete_confirmation') ?>');"><?= t('delete') ?></button>
                                                 <?php endif; ?>
                                                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
