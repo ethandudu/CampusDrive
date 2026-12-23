@@ -1,12 +1,9 @@
 <?php
-ini_set('display_errors', 1);
-error_reporting(E_ALL);
-
 include 'captcha.php';
 $captcha = new Captcha();
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    if ($captcha->checkCaptcha($_POST['captcha'])) {
+    if ($captcha->checkCaptcha($_POST['captcha'] ?? null)) {
         echo 'Captcha is correct';
     } else {
         echo 'Captcha is incorrect';
@@ -15,7 +12,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 if (isset($_GET['showCaptcha'])) {
     header('Content-Type: image/jpeg');
-    $captcha->generateCaptcha();
+    $captcha->generateCaptcha(6);
     exit;
 }
 ?>

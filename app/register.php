@@ -31,7 +31,7 @@ $captcha = new Captcha();
 
 if (isset($_GET['ShowCaptcha'])) {
     header('Content-Type: image/jpeg');
-    $captcha->generateCaptcha();
+    $captcha->generateCaptcha(6);
     exit;
 }
 
@@ -94,10 +94,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $email = htmlspecialchars(trim($_POST['email']));
     $password = password_hash($password, PASSWORD_BCRYPT);
-    $captcha_input = htmlspecialchars(trim(inputString($_POST, 'captcha')));
 
-    // Captcha validation
-    if (empty($captcha_input) || strtolower($captcha_input) !== strtolower($_SESSION['captcha'] ?? '')) {
+    // Captcha validation: a code can only be checked once, the page then shows a new one
+    if (!$captcha->checkCaptcha(trim(inputString($_POST, 'captcha')))) {
         $error = t('captcha_invalid');
     }
 

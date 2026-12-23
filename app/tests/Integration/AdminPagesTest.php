@@ -103,6 +103,27 @@ final class AdminPagesTest extends TestCase
         $this->assertStringContainsString('302', $headers[0]);
     }
 
+    public function testRegistrationIsRefusedWithAWrongCaptcha(): void
+    {
+        TestUniversity::forDomain($this->db);
+        $email = 'http_' . bin2hex(random_bytes(6)) . '@example.com';
+        [, $page] = $this->request('register.php');
+        $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match));
+        [, $image] = $this->request('register.php?ShowCaptcha');
+        $this->assertStringStartsWith("\xFF\xD8", $image);
+
+        // The code has letters only: this answer is always wrong.
+        [$headers, $page] = $this->request('register.php', [
+            'csrf_token' => $match[1], 'action' => 'register', 'email' => $email,
+            'password' => 'Password123!', 'confirm_password' => 'Password123!', 'captcha' => '000000',
+        ]);
+        $this->assertStringContainsString('200', $headers[0]);
+        $this->assertStringContainsString('Le code de vérification est incorrect.', $page);
+        $stmt = $this->db->prepare('SELECT COUNT(*) FROM users WHERE email = ?');
+        $stmt->execute([$email]);
+        $this->assertSame(0, (int) $stmt->fetchColumn());
+    }
+
     public function testAuthorizationCsrfAndManagementActions(): void
     {
         [$adminId, $adminEmail] = $this->createUser('admin');
