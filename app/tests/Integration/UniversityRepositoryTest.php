@@ -158,6 +158,14 @@ final class UniversityRepositoryTest extends TestCase
         }
         $listed = array_column($this->universities->listUniversities(), null, 'id');
         $this->assertSame(1, $listed[$id]['promotion_count']);
+        // The database refuses it too: the foreign key is RESTRICT, never CASCADE.
+        try {
+            $this->pdo->prepare('DELETE FROM universities WHERE id = ?')->execute([$id]);
+            $this->fail('The database deleted a university with promotions.');
+        } catch (\PDOException $e) {
+            $this->assertSame('23000', $e->getCode());
+        }
+        $this->assertNotNull($this->universities->getUniversity($id));
 
         $this->pdo->prepare('DELETE FROM promotions WHERE id = ?')->execute([$promotionId]);
         $this->universities->deleteUniversity($id);

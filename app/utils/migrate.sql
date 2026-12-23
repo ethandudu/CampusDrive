@@ -144,6 +144,22 @@ BEGIN
         END IF;
         ALTER TABLE promotions
             MODIFY COLUMN university_id UUID NOT NULL;
+        -- RESTRICT: deleting a university must never delete its promotions and their files. A key created
+        -- with another rule (by an earlier draft of this block) is replaced.
+        SET @drop_fk = (
+            SELECT CONCAT('ALTER TABLE promotions DROP FOREIGN KEY `', CONSTRAINT_NAME, '`')
+            FROM information_schema.REFERENTIAL_CONSTRAINTS
+            WHERE CONSTRAINT_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'promotions'
+              AND REFERENCED_TABLE_NAME = 'universities'
+              AND DELETE_RULE <> 'RESTRICT'
+            LIMIT 1
+        );
+        IF @drop_fk IS NOT NULL THEN
+            PREPARE drop_fk_stmt FROM @drop_fk;
+            EXECUTE drop_fk_stmt;
+            DEALLOCATE PREPARE drop_fk_stmt;
+        END IF;
         IF NOT EXISTS (
             SELECT 1
             FROM information_schema.REFERENTIAL_CONSTRAINTS
@@ -152,7 +168,7 @@ BEGIN
               AND REFERENCED_TABLE_NAME = 'universities'
         ) THEN
             ALTER TABLE promotions
-                ADD CONSTRAINT promotions_university_fk FOREIGN KEY (university_id) REFERENCES universities(id) ON DELETE CASCADE;
+                ADD CONSTRAINT promotions_university_fk FOREIGN KEY (university_id) REFERENCES universities(id) ON DELETE RESTRICT;
         END IF;
 
         CREATE TABLE IF NOT EXISTS promotion_members (

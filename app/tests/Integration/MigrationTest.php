@@ -232,6 +232,22 @@ final class MigrationTest extends TestCase
         $this->assertSame('3', $this->db->query("SELECT value FROM settings WHERE setting_key = 'db_version'")->fetchColumn());
     }
 
+    public function testACascadeUniversityKeyFromAnEarlierRunBecomesRestrict(): void
+    {
+        $this->seed();
+        $this->migrate();
+        $this->db->exec('ALTER TABLE promotions DROP FOREIGN KEY promotions_university_fk');
+        $this->db->exec('ALTER TABLE promotions ADD CONSTRAINT promotions_university_fk FOREIGN KEY (university_id) REFERENCES universities(id) ON DELETE CASCADE');
+        $this->db->exec("UPDATE settings SET value = '2' WHERE setting_key = 'db_version'");
+
+        $this->migrate();
+        $rules = $this->db->query(
+            "SELECT DELETE_RULE FROM information_schema.REFERENTIAL_CONSTRAINTS
+             WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'promotions' AND REFERENCED_TABLE_NAME = 'universities'"
+        )->fetchAll(PDO::FETCH_COLUMN);
+        $this->assertSame(['RESTRICT'], $rules);
+    }
+
     public function testRejectsADatabaseNewerThanTheScript(): void
     {
         $this->db->exec("UPDATE settings SET value = '99' WHERE setting_key = 'db_version'");
