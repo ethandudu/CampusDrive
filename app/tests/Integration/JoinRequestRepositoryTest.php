@@ -183,4 +183,17 @@ final class JoinRequestRepositoryTest extends TestCase
         $this->assertSame('pending', $this->requests->find($promotion, $moved)['status']);
         $this->assertSame([$promotion => 1], $this->requests->countPendingForAmbassador($ambassador));
     }
+
+    public function testAmbassadorsAreEmailedAboutRequestsAtMostOnceAnHour(): void
+    {
+        $promotions = new \CampusDrive\Infrastructure\Database\PromotionRepository($this->pdo);
+        $promotion = $this->promotion();
+        $this->assertTrue($promotions->claimJoinRequestNotification($promotion));
+        $this->assertFalse($promotions->claimJoinRequestNotification($promotion));
+        $this->pdo->prepare('UPDATE promotions SET join_requests_notified_at = NOW() - INTERVAL 59 MINUTE WHERE id = ?')->execute([$promotion]);
+        $this->assertFalse($promotions->claimJoinRequestNotification($promotion));
+        $this->pdo->prepare('UPDATE promotions SET join_requests_notified_at = NOW() - INTERVAL 61 MINUTE WHERE id = ?')->execute([$promotion]);
+        $this->assertTrue($promotions->claimJoinRequestNotification($promotion));
+        $this->assertTrue($promotions->claimJoinRequestNotification($this->promotion()), 'each promotion has its own hour');
+    }
 }

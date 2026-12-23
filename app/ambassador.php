@@ -22,6 +22,7 @@ require_once 'utils/emailTemplates/file_approved.php';
 require_once 'utils/emailTemplates/file_rejected.php';
 require_once 'utils/emailTemplates/membership_removed.php';
 require_once 'utils/ambassador_notifications.php';
+require_once 'utils/join_request_notifications.php';
 
 if (!isset($_SESSION['user_id'])) {
     header('Location: login.php');
@@ -205,10 +206,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? null, 
         if ($_POST['action'] === 'accept_request') {
             $joinRequests->accept($promotionId, $requesterId, (string) $_SESSION['user_id']);
             (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_ADDED, (string) $_SESSION['user_id'], $promotionId, $requesterId, MembershipRepository::ROLE_MEMBER);
+            notifyJoinRequestAccepted($promotionId, $requesterId);
             $result = 'join_request_accepted';
         } else {
             $joinRequests->reject($promotionId, $requesterId, (string) $_SESSION['user_id']);
             (new LogRepository())->logMembership(LogRepository::ACTION_JOIN_REQUEST_DECLINED, (string) $_SESSION['user_id'], $promotionId, $requesterId);
+            $message = is_string($_POST['decline_message'] ?? null) ? mb_substr(trim($_POST['decline_message']), 0, 1000) : '';
+            notifyJoinRequestDeclined($promotionId, $requesterId, $message);
             $result = 'join_request_declined';
         }
         header('Location: ambassador.php' . $promotionQuery . '&success=' . $result);
@@ -406,8 +410,32 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
                                                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                                                     <input type="hidden" name="requester_id" value="<?= htmlspecialchars((string) $joinRequest['user_id'], ENT_QUOTES, 'UTF-8') ?>">
                                                     <button type="submit" name="action" value="accept_request" class="btn btn-sm btn-success"><?= t('join_request_accept') ?></button>
-                                                    <button type="submit" name="action" value="decline_request" class="btn btn-sm btn-outline-danger" onclick="return confirm(<?= htmlspecialchars(json_encode(t('join_request_decline_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('join_request_decline') ?></button>
                                                 </form>
+                                                <?php $requestModal = 'decline-modal-' . htmlspecialchars((string) $joinRequest['user_id'], ENT_QUOTES, 'UTF-8'); ?>
+                                                <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#<?= $requestModal ?>"><?= t('join_request_decline') ?></button>
+                                                <div class="modal fade text-start" id="<?= $requestModal ?>" tabindex="-1" aria-hidden="true">
+                                                    <div class="modal-dialog">
+                                                        <form method="POST" class="modal-content">
+                                                            <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
+                                                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                                                            <input type="hidden" name="requester_id" value="<?= htmlspecialchars((string) $joinRequest['user_id'], ENT_QUOTES, 'UTF-8') ?>">
+                                                            <input type="hidden" name="action" value="decline_request">
+                                                            <div class="modal-header">
+                                                                <h5 class="modal-title"><?= t('join_request_decline') ?> : <?= htmlspecialchars(html_entity_decode((string) $joinRequest['email'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></h5>
+                                                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= t('close') ?>"></button>
+                                                            </div>
+                                                            <div class="modal-body">
+                                                                <p class="small"><?= t('join_request_decline_confirmation') ?></p>
+                                                                <label class="form-label" for="<?= $requestModal ?>-message"><?= t('join_request_decline_message') ?></label>
+                                                                <textarea class="form-control" id="<?= $requestModal ?>-message" name="decline_message" rows="3" maxlength="1000"></textarea>
+                                                            </div>
+                                                            <div class="modal-footer">
+                                                                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= t('cancel') ?></button>
+                                                                <button type="submit" class="btn btn-danger"><?= t('join_request_decline') ?></button>
+                                                            </div>
+                                                        </form>
+                                                    </div>
+                                                </div>
                                             </td>
                                         </tr>
                                     <?php endforeach; ?>

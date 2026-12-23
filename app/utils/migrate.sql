@@ -127,7 +127,9 @@ BEGIN
             ADD COLUMN IF NOT EXISTS university_id UUID DEFAULT NULL AFTER status,
             ADD COLUMN IF NOT EXISTS description   VARCHAR(500) DEFAULT NULL AFTER university_id,
             ADD COLUMN IF NOT EXISTS visibility    ENUM('hidden', 'visible') NOT NULL DEFAULT 'hidden' AFTER description,
-            ADD COLUMN IF NOT EXISTS join_policy   ENUM('open', 'invite', 'request') NOT NULL DEFAULT 'invite' AFTER visibility;
+            ADD COLUMN IF NOT EXISTS join_policy   ENUM('open', 'invite', 'request') NOT NULL DEFAULT 'invite' AFTER visibility,
+            -- When the ambassadors were last emailed about a join request (at most once an hour).
+            ADD COLUMN IF NOT EXISTS join_requests_notified_at TIMESTAMP NULL DEFAULT NULL AFTER join_policy;
 
         -- Every promotion needs a university: attach the existing ones to a placeholder.
         -- Its name and domains must be filled in after the migration.

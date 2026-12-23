@@ -9,6 +9,7 @@ require_once 'utils/db.php';
 require_once 'utils/session.php';
 require_once 'utils/access.php';
 require_once 'utils/i18n.php';
+require_once 'utils/join_request_notifications.php';
 
 if (!isset($_SESSION['user_id'])) {
     header('Location: login.php');
@@ -66,6 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $joinRequests->request($joinId, $userId);
             (new LogRepository())->logMembership(LogRepository::ACTION_JOIN_REQUEST_SENT, $userId, $joinId, $userId);
+            notifyJoinRequest($joinId, $userId);
             header('Location: discover.php?success=join_request_sent');
         } catch (InvalidArgumentException $e) {
             header($e->getMessage() === 'already_member'

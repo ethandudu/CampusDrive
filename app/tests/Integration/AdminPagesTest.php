@@ -1129,6 +1129,9 @@ final class AdminPagesTest extends TestCase
             $this->assertContains('Location: discover.php?error=join_not_allowed', $headers);
             [$headers] = $request('request_join', $ids['invite']);
             $this->assertContains('Location: discover.php?success=join_request_sent', $headers);
+            $notified = $this->db->prepare('SELECT join_requests_notified_at IS NOT NULL FROM promotions WHERE id = ?');
+            $notified->execute([$ids['invite']]);
+            $this->assertSame(1, (int) $notified->fetchColumn(), 'the ambassadors were emailed');
             [$headers] = $request('request_join', $ids['invite']);
             $this->assertContains('Location: discover.php?error=join_request_pending', $headers);
             [$headers] = $request('request_join', $ids['mine']);
@@ -1192,7 +1195,9 @@ final class AdminPagesTest extends TestCase
         $this->assertContains('Location: ' . $area . '&error=join_request_missing', $headers);
         [$headers] = $post('accept_request', $acceptedId);
         $this->assertContains('Location: ' . $area . '&success=join_request_accepted', $headers);
-        [$headers] = $post('decline_request', $declinedId);
+        $this->assertMatchesRegularExpression('/id="decline-modal-' . $declinedId . '".*?name="decline_message"/s', $page);
+        [$headers] = $this->request('ambassador.php', ['csrf_token' => $match[1], 'promotion_id' => $this->promotionId, 'action' => 'decline_request',
+            'requester_id' => $declinedId, 'decline_message' => 'Promotion réservée aux L3.']);
         $this->assertContains('Location: ' . $area . '&success=join_request_declined', $headers);
         [$headers] = $post('decline_request', $declinedId);
         $this->assertContains('Location: ' . $area . '&error=join_request_missing', $headers);

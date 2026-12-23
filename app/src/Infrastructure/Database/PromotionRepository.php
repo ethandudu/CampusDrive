@@ -17,6 +17,7 @@ final class PromotionRepository extends DatabaseRepository
     public const JOIN_REQUEST = 'request';
     public const JOIN_OPEN = 'open';
     public const DESCRIPTION_MAX_LENGTH = 500;
+    public const JOIN_REQUEST_EMAIL_INTERVAL_MINUTES = 60;
 
     /**
      * Creates a pending promotion for the signed-in user, who becomes its ambassador (promotion_members).
@@ -247,6 +248,21 @@ final class PromotionRepository extends DatabaseRepository
         );
         $stmt->execute([$userId, $universityId]);
         return array_map(static fn(array $row): array => ['member_count' => (int) $row['member_count'], 'is_member' => (bool) $row['is_member']] + $row, $stmt->fetchAll());
+    }
+
+    /**
+     * Claims the right to email the promotion's ambassadors about a new join request: true at most once per
+     * JOIN_REQUEST_EMAIL_INTERVAL_MINUTES, even for requests arriving at the same time (one atomic update).
+     */
+    public function claimJoinRequestNotification(string $promotionId): bool
+    {
+        $stmt = $this->connection()->prepare(
+            'UPDATE promotions SET join_requests_notified_at = CURRENT_TIMESTAMP
+             WHERE id = ? AND (join_requests_notified_at IS NULL
+                               OR join_requests_notified_at <= NOW() - INTERVAL ' . self::JOIN_REQUEST_EMAIL_INTERVAL_MINUTES . ' MINUTE)'
+        );
+        $stmt->execute([$promotionId]);
+        return $stmt->rowCount() === 1;
     }
 
     public function renameForAdmin(string $promotionId, string $name): void
