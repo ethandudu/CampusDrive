@@ -223,4 +223,61 @@ final class MembershipRepositoryTest extends TestCase
         $this->pdo->prepare('DELETE FROM promotions WHERE id = ?')->execute([$promotion]);
         $this->assertSame([], $this->memberships->listForUser($other));
     }
+
+    public function testAdminAddsAccountsOfThePromotionsUniversityOnly(): void
+    {
+        $promotion = $this->promotion('Admin add');
+        $member = $this->user();
+        $ambassador = $this->user();
+        $inactive = $this->user();
+        $this->pdo->prepare("UPDATE users SET activation_token = ? WHERE id = ?")->execute([bin2hex(random_bytes(8)), $inactive]);
+        $outsider = (string) $this->pdo->query('SELECT UUID()')->fetchColumn();
+        $this->pdo->prepare("INSERT INTO users (id, email, password, role) VALUES (?, ?, 'hash', 'student')")
+            ->execute([$outsider, 'outsider_' . bin2hex(random_bytes(6)) . '@unknown-university.test']);
+        $this->userIds[] = $outsider;
+
+        $this->memberships->addMemberForAdmin($promotion, $member, MembershipRepository::ROLE_MEMBER);
+        $this->memberships->addMemberForAdmin($promotion, $ambassador, MembershipRepository::ROLE_AMBASSADOR);
+        $this->assertSame('member', $this->memberships->getRole($promotion, $member));
+        $this->assertSame('ambassador', $this->memberships->getRole($promotion, $ambassador));
+
+        $this->assertRefused('admin_already_member', fn() => $this->memberships->addMemberForAdmin($promotion, $member, 'ambassador'));
+        $this->assertSame('member', $this->memberships->getRole($promotion, $member));
+        $this->assertRefused('admin_member_other_university', fn() => $this->memberships->addMemberForAdmin($promotion, $outsider, 'member'));
+        $this->assertRefused('admin_member_not_activated', fn() => $this->memberships->addMemberForAdmin($promotion, $inactive, 'ambassador'));
+        $this->memberships->addMemberForAdmin($promotion, $inactive, MembershipRepository::ROLE_MEMBER);
+        $this->assertRefused('admin_member_not_activated', fn() => $this->memberships->setRoleForAdmin($promotion, $inactive, 'ambassador'));
+        $this->assertRefused('admin_record_missing', fn() => $this->memberships->addMemberForAdmin('00000000-0000-0000-0000-000000000000', $outsider, 'member'));
+        $this->assertRefused('admin_record_missing', fn() => $this->memberships->addMemberForAdmin($promotion, '00000000-0000-0000-0000-000000000000', 'member'));
+        $this->assertRefused('invalid_membership_role', fn() => $this->memberships->addMemberForAdmin($promotion, $outsider, 'admin'));
+    }
+
+    public function testAdminTakesTheRoleAwayButAnActivePromotionKeepsAnAmbassador(): void
+    {
+        $active = $this->promotion('Admin roles');
+        $pending = $this->promotion('Admin roles pending', 'pending');
+        $first = $this->user();
+        $second = $this->user();
+        $this->memberships->addMember($active, $first, MembershipRepository::ROLE_AMBASSADOR);
+        $this->memberships->addMember($active, $second, MembershipRepository::ROLE_AMBASSADOR);
+        $this->memberships->addMember($pending, $first, MembershipRepository::ROLE_AMBASSADOR);
+
+        // Another ambassador remains: the admin takes the role away, then removes the member.
+        $this->memberships->setRoleForAdmin($active, $second, MembershipRepository::ROLE_MEMBER);
+        $this->assertSame('member', $this->memberships->getRole($active, $second));
+        $this->assertRefused('last_ambassador', fn() => $this->memberships->setRoleForAdmin($active, $first, 'member'));
+        $this->assertRefused('last_ambassador', fn() => $this->memberships->removeMemberForAdmin($active, $first));
+        $this->memberships->setRoleForAdmin($active, $second, MembershipRepository::ROLE_AMBASSADOR);
+        $this->memberships->removeMemberForAdmin($active, $first);
+        $this->assertNull($this->memberships->getRole($active, $first));
+
+        // A pending promotion may lose its last ambassador: its approval will be refused.
+        $this->memberships->removeMemberForAdmin($pending, $first);
+        $this->assertSame(0, $this->memberships->countAmbassadors($pending));
+        $this->assertRefused('membership_missing', fn() => $this->memberships->removeMemberForAdmin($pending, $first));
+
+        // The ambassadors' own operations keep the rule for pending promotions too.
+        $this->memberships->addMember($pending, $first, MembershipRepository::ROLE_AMBASSADOR);
+        $this->assertRefused('last_ambassador', fn() => $this->memberships->removeMember($pending, $first));
+    }
 }

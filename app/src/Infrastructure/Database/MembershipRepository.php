@@ -144,14 +144,88 @@ final class MembershipRepository extends DatabaseRepository
      */
     public function setRole(string $promotionId, string $userId, string $role): void
     {
+        $this->changeRole($promotionId, $userId, $role, activeOnly: false);
+    }
+
+    /**
+     * Adds an existing account to a promotion at an administrator's request, without invitation. As for an
+     * invitation, the account's address must belong to the promotion's university; an ambassador must have
+     * activated their address.
+     *
+     * @throws InvalidArgumentException 'invalid_membership_role', 'admin_record_missing',
+     *                                   'admin_member_other_university', 'admin_member_not_activated'
+     *                                   or 'admin_already_member'
+     */
+    public function addMemberForAdmin(string $promotionId, string $userId, string $role): void
+    {
         self::assertRole($role);
-        $this->inTransaction(function () use ($promotionId, $userId, $role): void {
+        $stmt = $this->connection()->prepare('SELECT university_id FROM promotions WHERE id = ?');
+        $stmt->execute([$promotionId]);
+        $promotionUniversity = $stmt->fetchColumn();
+        $user = $this->account($userId);
+        if ($promotionUniversity === false || $user === null) {
+            throw new InvalidArgumentException('admin_record_missing');
+        }
+        $university = (new UniversityRepository($this->connection()))
+            ->findByEmail(html_entity_decode((string) $user['email'], ENT_QUOTES, 'UTF-8'));
+        if ($university === null || (string) $university['id'] !== (string) $promotionUniversity) {
+            throw new InvalidArgumentException('admin_member_other_university');
+        }
+        if ($role === self::ROLE_AMBASSADOR && $user['activation_token'] !== null) {
+            throw new InvalidArgumentException('admin_member_not_activated');
+        }
+        if (!$this->addMember($promotionId, $userId, $role)) {
+            throw new InvalidArgumentException('admin_already_member');
+        }
+    }
+
+    /**
+     * Changes a member's role at an administrator's request: unlike an ambassador, an administrator can take
+     * the role away from an ambassador. An active promotion keeps at least one ambassador; a pending one may
+     * lose its last one (its approval is then refused).
+     *
+     * @throws InvalidArgumentException 'invalid_membership_role', 'membership_missing', 'last_ambassador'
+     *                                   or 'admin_member_not_activated'
+     */
+    public function setRoleForAdmin(string $promotionId, string $userId, string $role): void
+    {
+        self::assertRole($role);
+        if ($role === self::ROLE_AMBASSADOR && ($this->account($userId)['activation_token'] ?? null) !== null) {
+            throw new InvalidArgumentException('admin_member_not_activated');
+        }
+        $this->changeRole($promotionId, $userId, $role, activeOnly: true);
+    }
+
+    /**
+     * Removes a member, ambassadors included, at an administrator's request, under the same rule as
+     * setRoleForAdmin(): an active promotion keeps at least one ambassador.
+     *
+     * @throws InvalidArgumentException 'membership_missing' or 'last_ambassador'
+     */
+    public function removeMemberForAdmin(string $promotionId, string $userId): void
+    {
+        $this->inTransaction(function () use ($promotionId, $userId): void {
+            if ($this->lockMembership($promotionId, $userId) === self::ROLE_AMBASSADOR) {
+                $this->assertNotLastAmbassador($promotionId, $userId, activeOnly: true);
+            }
+            $stmt = $this->connection()->prepare('DELETE FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
+            $stmt->execute([$promotionId, $userId]);
+        });
+    }
+
+    /**
+     * @throws InvalidArgumentException 'invalid_membership_role', 'membership_missing' or 'last_ambassador'
+     */
+    private function changeRole(string $promotionId, string $userId, string $role, bool $activeOnly): void
+    {
+        self::assertRole($role);
+        $this->inTransaction(function () use ($promotionId, $userId, $role, $activeOnly): void {
             $current = $this->lockMembership($promotionId, $userId);
             if ($current === $role) {
                 return;
             }
             if ($current === self::ROLE_AMBASSADOR) {
-                $this->assertNotLastAmbassador($promotionId, $userId);
+                $this->assertNotLastAmbassador($promotionId, $userId, $activeOnly);
             }
             $stmt = $this->connection()->prepare('UPDATE promotion_members SET role = ? WHERE promotion_id = ? AND user_id = ?');
             $stmt->execute([$role, $promotionId, $userId]);
@@ -198,11 +272,28 @@ final class MembershipRepository extends DatabaseRepository
         throw new InvalidArgumentException('membership_missing');
     }
 
+    /** @return array{email: string, activation_token: ?string}|null */
+    private function account(string $userId): ?array
+    {
+        $stmt = $this->connection()->prepare('SELECT email, activation_token FROM users WHERE id = ?');
+        $stmt->execute([$userId]);
+        return $stmt->fetch() ?: null;
+    }
+
     /**
+     * With $activeOnly, the rule only holds for an active promotion.
+     *
      * @throws InvalidArgumentException 'last_ambassador'
      */
-    private function assertNotLastAmbassador(string $promotionId, string $userId): void
+    private function assertNotLastAmbassador(string $promotionId, string $userId, bool $activeOnly = false): void
     {
+        if ($activeOnly) {
+            $stmt = $this->connection()->prepare('SELECT status FROM promotions WHERE id = ?');
+            $stmt->execute([$promotionId]);
+            if ($stmt->fetchColumn() !== 'active') {
+                return;
+            }
+        }
         $stmt = $this->connection()->prepare(
             "SELECT COUNT(*) FROM promotion_members WHERE promotion_id = ? AND role = 'ambassador' AND user_id <> ?"
         );
