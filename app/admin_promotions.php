@@ -5,6 +5,7 @@ use CampusDrive\Infrastructure\Database\UserRepository;
 require_once 'utils/db.php';
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
+require_once 'utils/ambassador_notifications.php';
 
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
     header('Location: login.php');
@@ -46,6 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new InvalidArgumentException('admin_invalid_ambassador');
             }
             $promotions->replaceAmbassador($promotionId, $old === '' ? null : $old, $new);
+            notifyAmbassadorAppointment($promotionId, $new, null);
             $result = 'admin_updated';
         } elseif ($action === 'delete') {
             $promotions->deleteForAdmin($promotionId);

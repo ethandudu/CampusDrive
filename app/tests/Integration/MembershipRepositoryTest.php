@@ -159,6 +159,45 @@ final class MembershipRepositoryTest extends TestCase
         $this->assertFalse($this->memberships->isMember($promotion, $first));
     }
 
+    public function testRemovingOnlyMembersLeavesAmbassadorsInPlace(): void
+    {
+        $promotion = $this->promotion('Only members');
+        $first = $this->user();
+        $second = $this->user();
+        $member = $this->user();
+        $this->memberships->addMember($promotion, $first, MembershipRepository::ROLE_AMBASSADOR);
+        $this->memberships->addMember($promotion, $second, MembershipRepository::ROLE_AMBASSADOR);
+        $this->memberships->addMember($promotion, $member);
+
+        $this->assertRefused('member_is_ambassador', fn() => $this->memberships->removeMember($promotion, $second, onlyMembers: true));
+        $this->assertTrue($this->memberships->isAmbassador($promotion, $second));
+        $this->memberships->removeMember($promotion, $member, onlyMembers: true);
+        $this->assertFalse($this->memberships->isMember($promotion, $member));
+    }
+
+    public function testAmbassadorEmailsLeaveOutTheGivenUsers(): void
+    {
+        $promotion = $this->promotion('Ambassador emails');
+        $first = $this->user();
+        $second = $this->user();
+        $third = $this->user();
+        $member = $this->user();
+        foreach ([$first, $second, $third] as $id) {
+            $this->memberships->addMember($promotion, $id, MembershipRepository::ROLE_AMBASSADOR);
+        }
+        $this->memberships->addMember($promotion, $member);
+        $email = $this->pdo->prepare('SELECT email FROM users WHERE id = ?');
+        $emailOf = function (string $id) use ($email): string {
+            $email->execute([$id]);
+            return (string) $email->fetchColumn();
+        };
+
+        $all = $this->memberships->ambassadorEmails($promotion);
+        $this->assertEqualsCanonicalizing([$emailOf($first), $emailOf($second), $emailOf($third)], $all);
+        // The new ambassador and the one who appointed them are not told.
+        $this->assertSame([$emailOf($second)], $this->memberships->ambassadorEmails($promotion, [$first, $third]));
+    }
+
     public function testSettingTheSameRoleChangesNothing(): void
     {
         $promotion = $this->promotion('Membership same');

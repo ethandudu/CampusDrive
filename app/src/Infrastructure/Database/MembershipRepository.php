@@ -73,6 +73,28 @@ final class MembershipRepository extends DatabaseRepository
         return $stmt->fetchAll();
     }
 
+    /**
+     * Addresses of the promotion's ambassadors, except the given users.
+     *
+     * @param list<string> $exceptUserIds
+     * @return list<string>
+     */
+    public function ambassadorEmails(string $promotionId, array $exceptUserIds = []): array
+    {
+        $stmt = $this->connection()->prepare(
+            "SELECT u.id, u.email FROM promotion_members m JOIN users u ON u.id = m.user_id
+             WHERE m.promotion_id = ? AND m.role = 'ambassador' ORDER BY u.email"
+        );
+        $stmt->execute([$promotionId]);
+        $emails = [];
+        foreach ($stmt->fetchAll() as $row) {
+            if (!in_array((string) $row['id'], $exceptUserIds, true)) {
+                $emails[] = (string) $row['email'];
+            }
+        }
+        return $emails;
+    }
+
     public function countAmbassadors(string $promotionId): int
     {
         $stmt = $this->connection()->prepare("SELECT COUNT(*) FROM promotion_members WHERE promotion_id = ? AND role = 'ambassador'");
@@ -137,14 +159,18 @@ final class MembershipRepository extends DatabaseRepository
     }
 
     /**
-     * Removes a user from a promotion.
+     * Removes a user from a promotion. With $onlyMembers, an ambassador is not removed: an ambassador
+     * cannot remove another ambassador, only the person concerned or an administrator can.
      *
-     * @throws InvalidArgumentException 'membership_missing' or 'last_ambassador'
+     * @throws InvalidArgumentException 'membership_missing', 'last_ambassador' or 'member_is_ambassador'
      */
-    public function removeMember(string $promotionId, string $userId): void
+    public function removeMember(string $promotionId, string $userId, bool $onlyMembers = false): void
     {
-        $this->inTransaction(function () use ($promotionId, $userId): void {
+        $this->inTransaction(function () use ($promotionId, $userId, $onlyMembers): void {
             if ($this->lockMembership($promotionId, $userId) === self::ROLE_AMBASSADOR) {
+                if ($onlyMembers) {
+                    throw new InvalidArgumentException('member_is_ambassador');
+                }
                 $this->assertNotLastAmbassador($promotionId, $userId);
             }
             $stmt = $this->connection()->prepare('DELETE FROM promotion_members WHERE promotion_id = ? AND user_id = ?');

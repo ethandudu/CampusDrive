@@ -1,6 +1,7 @@
 <?php
 use CampusDrive\Infrastructure\Database\FileRepository;
 use CampusDrive\Infrastructure\Database\InvitationRepository;
+use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 
@@ -17,6 +18,8 @@ require_once 'utils/mail.php';
 require_once 'utils/emailTemplates/invitation.php';
 require_once 'utils/emailTemplates/file_approved.php';
 require_once 'utils/emailTemplates/file_rejected.php';
+require_once 'utils/emailTemplates/membership_removed.php';
+require_once 'utils/ambassador_notifications.php';
 
 if (!isset($_SESSION['user_id'])) {
     header('Location: login.php');
@@ -43,7 +46,8 @@ $error = '';
 // Only known message keys are translated: the translations may contain trusted HTML,
 // so arbitrary user input must never reach t().
 $allowedErrorKeys = ['invalid_email_domain', 'invite_other_university', 'invite_already_member', 'email_already_invited', 'file_access_denied', 'folder_creation_failed'];
-$allowedSuccessKeys = ['invitation_deleted', 'file_renamed', 'invitation_sent'];
+$allowedErrorKeys[] = 'member_action_denied';
+$allowedSuccessKeys = ['invitation_deleted', 'file_renamed', 'invitation_sent', 'member_removed', 'ambassador_appointed'];
 
 if (isset($_GET['error']) && is_string($_GET['error']) && in_array($_GET['error'], $allowedErrorKeys, true)) {
     $error = t($_GET['error']);
@@ -152,6 +156,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $error = t('generic_error');
 }
 
+// Members: remove a member, or appoint one ambassador. Ambassadors are left alone (only the person
+// concerned or an administrator can take the role away), and so is the ambassador's own membership.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? null, ['remove_member', 'appoint_ambassador'], true)) {
+    $memberId = is_string($_POST['member_id'] ?? null) ? $_POST['member_id'] : '';
+    $memberships = new MembershipRepository();
+    $member = $memberId === '' || $memberId === (string) $_SESSION['user_id'] ? null : $userRepository->getUserDetails($memberId);
+    try {
+        if ($member === null || $memberships->getRole($promotionId, $memberId) !== MembershipRepository::ROLE_MEMBER) {
+            throw new InvalidArgumentException('member_action_denied');
+        }
+        if ($_POST['action'] === 'remove_member') {
+            $memberships->removeMember($promotionId, $memberId, onlyMembers: true);
+            $promotionName = html_entity_decode((string) ($promotionRepository->getPromotionDetails($promotionId)['name'] ?? ''), ENT_QUOTES, 'UTF-8');
+            $mail = membershipRemovedEmailTemplate($promotionName);
+            (new Mailer())->sendMail(html_entity_decode((string) $member['email'], ENT_QUOTES, 'UTF-8'), $mail['subject'], $mail['body']);
+            $result = 'member_removed';
+        } else {
+            // An account that never activated its address cannot lead a promotion.
+            if ($member['activation_token'] !== null) {
+                throw new InvalidArgumentException('member_action_denied');
+            }
+            $memberships->setRole($promotionId, $memberId, MembershipRepository::ROLE_AMBASSADOR);
+            notifyAmbassadorAppointment($promotionId, $memberId, (string) $_SESSION['user_id']);
+            $result = 'ambassador_appointed';
+        }
+        header('Location: ambassador.php' . $promotionQuery . '&success=' . $result);
+        exit;
+    } catch (InvalidArgumentException) {
+        header('Location: ambassador.php' . $promotionQuery . '&error=member_action_denied');
+        exit;
+    }
+}
+
 // Validation or rejection of files
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['file_action'])) {
     $file_id = (string) $_POST['file_id'];
@@ -180,6 +217,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['file_action'])) {
 $pending_files = $fileRepository->getPromotionPendingFiles($promotionId);
 $promo = $promotionRepository->getPromotionDetails($promotionId);
 $invitations = $invitationRepository->getPromotionInvitations($promotionId);
+$members = (new MembershipRepository())->listMembers($promotionId);
 
 ?>
 <!DOCTYPE html>
@@ -288,7 +326,53 @@ $invitations = $invitationRepository->getPromotionInvitations($promotionId);
                                 <?php endif; ?>
                                 </tbody>
                             </table>
-                            <small class="text-muted d-block p-2"><?= t('remove_student_info') ?></small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="accordion mb-4" id="membersAccordion">
+                <div class="accordion-item">
+                    <h2 class="accordion-header">
+                        <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapseMembers" aria-expanded="false" aria-controls="collapseMembers">
+                            <?= t('members') ?> (<?= count($members) ?>)
+                        </button>
+                    </h2>
+                    <div id="collapseMembers" class="accordion-collapse collapse">
+                        <div class="accordion-body p-0">
+                            <table class="table table-hover mb-0 sortable" id="members">
+                                <thead class="table-light">
+                                <tr>
+                                    <th data-sort="text"><?= t('email') ?></th>
+                                    <th data-sort="text"><?= t('promotion_role') ?></th>
+                                    <th data-sort="date"><?= t('joined_on') ?></th>
+                                    <th><?= t('action') ?></th>
+                                </tr>
+                                </thead>
+                                <tbody>
+                                <?php foreach ($members as $memberRow): ?>
+                                    <?php $memberRowId = htmlspecialchars((string) $memberRow['id'], ENT_QUOTES, 'UTF-8'); ?>
+                                    <tr>
+                                        <td><?= htmlspecialchars(html_entity_decode((string) $memberRow['email'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></td>
+                                        <td><span class="badge <?= $memberRow['role'] === MembershipRepository::ROLE_AMBASSADOR ? 'bg-success' : 'bg-secondary' ?>"><?= t('role_' . $memberRow['role']) ?></span></td>
+                                        <td data-sort-value="<?= strtotime($memberRow['joined_at']) ?>"><?= date('d/m/Y', strtotime($memberRow['joined_at'])) ?></td>
+                                        <td>
+                                            <?php if ($memberRow['role'] === MembershipRepository::ROLE_MEMBER && (string) $memberRow['id'] !== (string) $_SESSION['user_id']): ?>
+                                                <form method="POST" class="d-inline">
+                                                    <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
+                                                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                                                    <input type="hidden" name="member_id" value="<?= $memberRowId ?>">
+                                                    <?php if ($memberRow['activation_token'] === null): ?>
+                                                        <button type="submit" name="action" value="appoint_ambassador" class="btn btn-sm btn-outline-success" onclick="return confirm(<?= htmlspecialchars(json_encode(t('appoint_ambassador_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('appoint_ambassador') ?></button>
+                                                    <?php endif; ?>
+                                                    <button type="submit" name="action" value="remove_member" class="btn btn-sm btn-outline-danger" onclick="return confirm(<?= htmlspecialchars(json_encode(t('remove_member_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('remove_member') ?></button>
+                                                </form>
+                                            <?php endif; ?>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                            <small class="text-muted d-block p-2"><?= t('members_help') ?></small>
                         </div>
                     </div>
                 </div>

@@ -694,4 +694,69 @@ final class AdminPagesTest extends TestCase
             $this->assertContains('Location: student.php?promotion=' . urlencode($this->promotionId), $headers);
         }
     }
+
+    public function testAmbassadorRemovesMembersAndAppointsAmbassadorsButNotOtherAmbassadors(): void
+    {
+        [$ambassadorId, $ambassadorEmail] = $this->createUser('student');
+        [$otherAmbassadorId] = $this->createUser('student');
+        [$memberId, $memberEmail] = $this->createUser('student');
+        [$inactiveId] = $this->createUser('student');
+        [$outsiderId] = $this->createUser('student');
+        $this->db->prepare("UPDATE users SET activation_token = 'pending-activation' WHERE id = ?")->execute([$inactiveId]);
+        $university = TestUniversity::forDomain($this->db);
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->otherPromotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $promotion = $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, ?, 'active', ?)");
+        $promotion->execute([$this->promotionId, 'Members A', $university]);
+        $promotion->execute([$this->otherPromotionId, 'Members B', $university]);
+        $member = $this->db->prepare('INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, ?)');
+        $member->execute([$this->promotionId, $ambassadorId, 'ambassador']);
+        $member->execute([$this->promotionId, $otherAmbassadorId, 'ambassador']);
+        $member->execute([$this->promotionId, $memberId, 'member']);
+        $member->execute([$this->promotionId, $inactiveId, 'member']);
+        $member->execute([$this->otherPromotionId, $outsiderId, 'member']);
+        $this->db->prepare("INSERT INTO files (id, user_id, promotion_id, original_name, file_path, file_type, status) VALUES (UUID(), ?, ?, 'kept.pdf', ?, 'application/pdf', 'pending')")
+            ->execute([$inactiveId, $this->promotionId, 'kept-' . bin2hex(random_bytes(6)) . '.pdf']);
+        $role = $this->db->prepare('SELECT role FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
+        $roleOf = function (string $userId) use ($role) {
+            $role->execute([$this->promotionId, $userId]);
+            return $role->fetchColumn();
+        };
+
+        $this->login($ambassadorEmail);
+        $area = 'ambassador.php?promotion=' . $this->promotionId;
+        [, $page] = $this->request($area);
+        $this->assertStringContainsString('id="members"', $page);
+        $this->assertStringContainsString($memberEmail, $page);
+        $this->assertSame(1, substr_count($page, 'value="appoint_ambassador"'), 'only the activated member can be appointed');
+        $this->assertSame(2, substr_count($page, 'value="remove_member"'), 'only the two members can be removed');
+        $this->assertStringNotContainsString('name="member_id" value="' . $otherAmbassadorId . '"', $page);
+        preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+        $post = fn(string $action, string $target): array => $this->request('ambassador.php', [
+            'csrf_token' => $match[1], 'promotion_id' => $this->promotionId, 'action' => $action, 'member_id' => $target,
+        ]);
+        $denied = 'Location: ambassador.php?promotion=' . urlencode($this->promotionId) . '&error=member_action_denied';
+
+        foreach ([['remove_member', $otherAmbassadorId], ['appoint_ambassador', $inactiveId], ['remove_member', $ambassadorId],
+                  ['remove_member', $outsiderId], ['appoint_ambassador', $outsiderId], ['remove_member', 'missing']] as [$action, $target]) {
+            [$headers] = $post($action, $target);
+            $this->assertContains($denied, $headers, "$action $target");
+        }
+        $this->assertSame('ambassador', $roleOf($otherAmbassadorId));
+        $this->assertSame('member', $roleOf($inactiveId));
+        $role->execute([$this->otherPromotionId, $outsiderId]);
+        $this->assertSame('member', $role->fetchColumn());
+
+        [$headers] = $post('appoint_ambassador', $memberId);
+        $this->assertContains('Location: ambassador.php?promotion=' . urlencode($this->promotionId) . '&success=ambassador_appointed', $headers);
+        $this->assertSame('ambassador', $roleOf($memberId));
+        [$headers] = $post('remove_member', $inactiveId);
+        $this->assertContains('Location: ambassador.php?promotion=' . urlencode($this->promotionId) . '&success=member_removed', $headers);
+        $this->assertFalse($roleOf($inactiveId));
+        $files = $this->db->prepare('SELECT COUNT(*) FROM files WHERE user_id = ? AND promotion_id = ?');
+        $files->execute([$inactiveId, $this->promotionId]);
+        $this->assertSame(1, (int) $files->fetchColumn(), 'the files of a removed member stay in the promotion');
+        [, $page] = $this->request($area . '&success=member_removed');
+        $this->assertStringContainsString('Le membre a été retiré de la promotion.', $page);
+    }
 }
