@@ -114,37 +114,6 @@ final class AdminManagementTest extends TestCase
         $this->assertInvalid('admin_record_missing', fn() => $this->users->updateEmail('missing', $newEmail));
     }
 
-    public function testAmbassadorMovesRespectMembership(): void
-    {
-        $old = $this->user();
-        $promotion = $this->promotion($old);
-        $other = $this->user('ambassador', $promotion);
-        $student = $this->user('student', $promotion);
-        $outsider = $this->user();
-        $memberships = new MembershipRepository($this->db);
-
-        $this->assertInvalid('admin_confirm_ambassador_move', fn() => $this->users->updatePromotionForAdmin($old['id'], null, false));
-        $this->assertInvalid('admin_record_missing', fn() => $this->users->updatePromotionForAdmin($student['id'], 'missing', false));
-        $memberships->setRoleForAdmin($promotion, $old['id'], MembershipRepository::ROLE_MEMBER);
-        $memberships->setRoleForAdmin($promotion, $student['id'], MembershipRepository::ROLE_AMBASSADOR);
-        $this->assertSame('student', $this->users->getUserDetails($student['id'])['role'], 'the account role does not change');
-
-        // Moving a member: they leave every other promotion and join the new one as a member.
-        $target = $this->promotion($outsider);
-        $this->users->updatePromotionForAdmin($old['id'], $target, false);
-        $this->assertNull($memberships->getRole($promotion, $old['id']));
-        $this->assertSame('member', $memberships->getRole($target, $old['id']));
-
-        // The last ambassador of a promotion cannot be moved out of it, even with confirmation.
-        $this->assertInvalid('last_ambassador', fn() => $this->users->updatePromotionForAdmin($outsider['id'], $promotion, true));
-        $this->assertSame('ambassador', $memberships->getRole($target, $outsider['id']));
-
-        $this->assertInvalid('admin_confirm_ambassador_move', fn() => $this->users->updatePromotionForAdmin($student['id'], null, false));
-        $this->users->updatePromotionForAdmin($student['id'], null, true);
-        $this->assertSame([], $memberships->listForUser($student['id']));
-        $this->assertSame('ambassador', $memberships->getRole($promotion, $other['id']));
-    }
-
     public function testLastAmbassadorRuleOnApprovalAndAccountDeletion(): void
     {
         $creator = $this->user();

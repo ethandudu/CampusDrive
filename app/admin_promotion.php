@@ -6,11 +6,7 @@ use CampusDrive\Infrastructure\Database\UserRepository;
 require_once 'utils/db.php';
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
-require_once 'utils/mail.php';
-require_once 'utils/ambassador_notifications.php';
-require_once 'utils/emailTemplates/membership_added.php';
-require_once 'utils/emailTemplates/membership_removed.php';
-require_once 'utils/emailTemplates/ambassador_role_removed.php';
+require_once 'utils/admin_memberships.php';
 
 /*
  * One promotion for the administration: its details, its members and their roles, renaming and deletion.
@@ -54,35 +50,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
     $role = $_POST['role'] ?? '';
     $memberId = is_string($_POST['user_id'] ?? null) ? $_POST['user_id'] : '';
-    $mail = static function (string $userId, array $template) use ($users): void {
-        $account = $users->getUserDetails($userId);
-        if ($account !== null) {
-            (new Mailer())->sendMail(html_entity_decode((string) $account['email'], ENT_QUOTES, 'UTF-8'), $template['subject'], $template['body']);
-        }
-    };
     try {
         if ($action === 'add_member') {
             $email = is_string($_POST['email'] ?? null) ? $_POST['email'] : '';
             $memberId = $users->findIdByEmail($email) ?? throw new InvalidArgumentException('admin_member_unknown');
-            $memberships->addMemberForAdmin($promotionId, $memberId, is_string($role) ? $role : '');
-            if ($role === MembershipRepository::ROLE_AMBASSADOR) {
-                notifyAmbassadorAppointment($promotionId, $memberId, null);
-            } else {
-                $mail($memberId, membershipAddedEmailTemplate($promotionName, rtrim(APP_BASE_URL, '/') . '/student.php?promotion=' . urlencode($promotionId)));
-            }
+            adminAddMember($promotionId, $memberId, is_string($role) ? $role : '');
             $result = 'admin_member_added';
         } elseif ($action === 'set_role') {
-            $previous = $memberships->getRole($promotionId, $memberId);
-            $memberships->setRoleForAdmin($promotionId, $memberId, is_string($role) ? $role : '');
-            if ($previous !== $role && $role === MembershipRepository::ROLE_AMBASSADOR) {
-                notifyAmbassadorAppointment($promotionId, $memberId, null);
-            } elseif ($previous !== $role) {
-                $mail($memberId, ambassadorRoleRemovedEmailTemplate($promotionName));
-            }
+            adminSetRole($promotionId, $memberId, is_string($role) ? $role : '');
             $result = 'admin_role_changed';
         } elseif ($action === 'remove_member') {
-            $memberships->removeMemberForAdmin($promotionId, $memberId);
-            $mail($memberId, membershipRemovedEmailTemplate($promotionName, byAdministrator: true));
+            adminRemoveMember($promotionId, $memberId);
             $result = 'admin_member_removed';
         } elseif ($action === 'rename') {
             $promotions->renameForAdmin($promotionId, is_string($_POST['name'] ?? null) ? $_POST['name'] : '');

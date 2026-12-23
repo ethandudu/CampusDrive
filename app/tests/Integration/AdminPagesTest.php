@@ -180,8 +180,20 @@ final class AdminPagesTest extends TestCase
         $csrf = $match[1];
         [$headers] = $this->request('admin_users.php?q=HTTP+test', ['csrf_token' => $csrf, 'action' => 'email', 'user_id' => $studentId, 'email' => 'changed_' . $studentEmail]);
         $this->assertContains('Location: admin_users.php?success=admin_updated&q=HTTP+test', $headers);
-        [$headers] = $this->request('admin_users.php?promotion=' . $this->promotionId . '&q=HTTP+test', ['csrf_token' => $csrf, 'action' => 'promotion', 'user_id' => $studentId, 'promotion_id' => $this->promotionId]);
-        $this->assertContains('Location: admin_users.php?success=admin_updated&q=HTTP+test&promotion=' . $this->promotionId, $headers);
+        // Promotions window: add the student to a second promotion, then remove them from it.
+        [$headers] = $this->request('admin_users.php?promotion=' . $this->promotionId . '&q=HTTP+test', ['csrf_token' => $csrf, 'action' => 'add_membership', 'user_id' => $studentId, 'promotion_id' => $this->otherPromotionId, 'role' => 'member']);
+        $this->assertContains('Location: admin_users.php?success=admin_member_added&q=HTTP+test&promotion=' . $this->promotionId, $headers);
+        [, $usersPage] = $this->request('admin_users.php?q=HTTP+test');
+        $this->assertStringContainsString('href="admin_promotion.php?id=' . $this->otherPromotionId . '"', $usersPage);
+        [, $body] = $this->request('admin_users.php', ['csrf_token' => $csrf, 'action' => 'add_membership', 'user_id' => $studentId, 'promotion_id' => $this->otherPromotionId, 'role' => 'member']);
+        $this->assertStringContainsString('déjà membre de la promotion', $body);
+        [$headers] = $this->request('admin_users.php', ['csrf_token' => $csrf, 'action' => 'remove_membership', 'user_id' => $studentId, 'promotion_id' => $this->otherPromotionId]);
+        $this->assertContains('Location: admin_users.php?success=admin_member_removed', $headers);
+        // University filter: the accounts of example.com only.
+        [, $usersPage] = $this->request('admin_users.php?university=' . TestUniversity::forDomain($this->db) . '&q=' . urlencode($studentEmail));
+        $this->assertStringContainsString($studentEmail, $usersPage);
+        [, $usersPage] = $this->request('admin_users.php?university=00000000-0000-0000-0000-000000000000&q=' . urlencode($studentEmail));
+        $this->assertStringContainsString('Aucun résultat', $usersPage);
         [, $body] = $this->request('admin_users.php', ['csrf_token' => $csrf, 'action' => 'delete', 'user_id' => $adminId]);
         $this->assertStringContainsString('Vous ne pouvez pas supprimer votre propre compte ici.', $body);
 
@@ -197,8 +209,10 @@ final class AdminPagesTest extends TestCase
         $this->assertStringContainsString('HTTP test extended (Ambassadeur)', $usersPage);
         [, $body] = $this->request('admin_users.php', ['csrf_token' => $csrf, 'action' => 'delete', 'user_id' => $otherId]);
         $this->assertStringContainsString('dernier ambassadeur d’une promotion active', $body);
-        [, $body] = $this->request('admin_users.php', ['csrf_token' => $csrf, 'action' => 'promotion', 'user_id' => $otherId, 'promotion_id' => $this->promotionId, 'confirm_move' => '1']);
+        [, $body] = $this->request('admin_users.php', ['csrf_token' => $csrf, 'action' => 'remove_membership', 'user_id' => $otherId, 'promotion_id' => $this->otherPromotionId]);
         $this->assertStringContainsString('dernier ambassadeur d’une promotion active', $body);
+        // The deletion window says so, and its button is disabled.
+        $this->assertMatchesRegularExpression('/id="delete-modal-' . $otherId . '".*?data-warning="last-ambassador".*?<button type="submit" class="btn btn-danger" disabled/s', $usersPage);
         $role->execute([$this->otherPromotionId, $otherId]);
         $this->assertSame('ambassador', $role->fetchColumn());
         [, $body] = $this->request('admin_users.php', ['csrf_token' => $csrf, 'action' => 'reset', 'user_id' => $studentId]);

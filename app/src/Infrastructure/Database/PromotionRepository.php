@@ -188,11 +188,6 @@ final class PromotionRepository extends DatabaseRepository
         )->fetchAll();
     }
 
-    public function getAllPromotions(): array
-    {
-        return $this->connection()->query('SELECT id, name, status FROM promotions ORDER BY name, id')->fetchAll();
-    }
-
     public function renameForAdmin(string $promotionId, string $name): void
     {
         $name = trim($name);

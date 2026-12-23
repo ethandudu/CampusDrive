@@ -331,7 +331,8 @@ final class UserRepository extends DatabaseRepository
     }
 
     /**
-     * Every account with its promotions: 'memberships' lists promotion_id, name and role, ambassadors first.
+     * Every account with its promotions: 'memberships' lists promotion_id, name, status, role and the
+     * promotion's ambassador_count, ambassadors first.
      */
     public function getAllUsers(): array
     {
@@ -340,7 +341,8 @@ final class UserRepository extends DatabaseRepository
             $users[(string) $user['id']] = $user + ['memberships' => []];
         }
         $memberships = $this->connection()->query(
-            "SELECT m.user_id, m.promotion_id, m.role, p.name
+            "SELECT m.user_id, m.promotion_id, m.role, p.name, p.status,
+                    (SELECT COUNT(*) FROM promotion_members a WHERE a.promotion_id = m.promotion_id AND a.role = 'ambassador') AS ambassador_count
              FROM promotion_members m JOIN promotions p ON p.id = m.promotion_id
              ORDER BY m.role = 'ambassador' DESC, p.name, p.id"
         )->fetchAll();
@@ -349,7 +351,9 @@ final class UserRepository extends DatabaseRepository
                 $users[(string) $membership['user_id']]['memberships'][] = [
                     'promotion_id' => (string) $membership['promotion_id'],
                     'name' => $membership['name'],
+                    'status' => $membership['status'],
                     'role' => $membership['role'],
+                    'ambassador_count' => (int) $membership['ambassador_count'],
                 ];
             }
         }
@@ -387,73 +391,6 @@ final class UserRepository extends DatabaseRepository
                 throw new InvalidArgumentException('admin_email_taken', 0, $e);
             }
             throw $e;
-        } catch (\Throwable $e) {
-            $connection->rollBack();
-            throw $e;
-        }
-    }
-
-    /**
-     * Moves a user into one promotion (or none), as a member: the user leaves every other promotion.
-     * Leaving an ambassador role, or more than one promotion, needs confirmation, and the last ambassador
-     * of a promotion cannot leave it.
-     *
-     * @throws InvalidArgumentException 'admin_record_missing', 'admin_confirm_ambassador_move' or 'last_ambassador'
-     */
-    public function updatePromotionForAdmin(string $userId, ?string $promotionId, bool $confirmAmbassadorMove): void
-    {
-        $connection = $this->connection();
-        $connection->beginTransaction();
-        try {
-            if ($promotionId !== null) {
-                $stmt = $connection->prepare('SELECT id FROM promotions WHERE id = ? FOR UPDATE');
-                $stmt->execute([$promotionId]);
-                if ($stmt->fetchColumn() === false) {
-                    throw new InvalidArgumentException('admin_record_missing');
-                }
-            }
-            $stmt = $connection->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE');
-            $stmt->execute([$userId]);
-            if ($stmt->fetchColumn() === false) {
-                throw new InvalidArgumentException('admin_record_missing');
-            }
-            // The ambassador rows of the user's promotions are locked so that the last ambassador check holds.
-            $stmt = $connection->prepare(
-                "SELECT promotion_id, user_id, role FROM promotion_members
-                 WHERE user_id = ?
-                    OR (role = 'ambassador' AND promotion_id IN (SELECT promotion_id FROM promotion_members WHERE user_id = ?))
-                 FOR UPDATE"
-            );
-            $stmt->execute([$userId, $userId]);
-            $own = [];
-            $ambassadorCount = [];
-            foreach ($stmt->fetchAll() as $row) {
-                if ((string) $row['user_id'] === $userId) {
-                    $own[(string) $row['promotion_id']] = (string) $row['role'];
-                }
-                if ($row['role'] === 'ambassador') {
-                    $ambassadorCount[(string) $row['promotion_id']] = ($ambassadorCount[(string) $row['promotion_id']] ?? 0) + 1;
-                }
-            }
-            $leaving = array_diff_key($own, $promotionId === null ? [] : [$promotionId => true]);
-            $leavesAmbassadorship = in_array('ambassador', $leaving, true);
-            if (($leavesAmbassadorship || count($leaving) > 1) && !$confirmAmbassadorMove) {
-                throw new InvalidArgumentException('admin_confirm_ambassador_move');
-            }
-            foreach ($leaving as $leftPromotion => $role) {
-                if ($role === 'ambassador' && $ambassadorCount[$leftPromotion] === 1) {
-                    throw new InvalidArgumentException('last_ambassador');
-                }
-            }
-            $delete = $connection->prepare('DELETE FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
-            foreach (array_keys($leaving) as $leftPromotion) {
-                $delete->execute([$leftPromotion, $userId]);
-            }
-            if ($promotionId !== null) {
-                $connection->prepare("INSERT IGNORE INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, 'member')")
-                    ->execute([$promotionId, $userId]);
-            }
-            $connection->commit();
         } catch (\Throwable $e) {
             $connection->rollBack();
             throw $e;
