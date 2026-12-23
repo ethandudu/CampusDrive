@@ -70,6 +70,8 @@ if (isset($_POST['reject_promo_id'])) {
 }
 
 $promotions = $promotionRepository->getPendingPromotions();
+$counts = $promotionRepository->getDashboardCounts();
+$plain = static fn(?string $value): string => htmlspecialchars(html_entity_decode((string) $value, ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
 <html lang="<?= locale() ?>">
@@ -103,30 +105,16 @@ $promotions = $promotionRepository->getPendingPromotions();
 
     <div class="row">
 <!--        statistics cards-->
-        <div class="col-md-4 mb-3">
-            <div class="card shadow-sm">
-                <div class="card-body">
-                    <h5 class="card-title"><?= t('total_users') ?></h5>
-                    <p class="card-text fs-4"><?= $userRepository->getTotalUsers() ?></p>
+        <?php foreach ($counts as $key => $count): ?>
+            <div class="col-md-4 col-lg-2 mb-3">
+                <div class="card shadow-sm h-100">
+                    <div class="card-body">
+                        <h5 class="card-title fs-6"><?= t('admin_count_' . $key) ?></h5>
+                        <p class="card-text fs-4" data-count="<?= $key ?>"><?= $count ?></p>
+                    </div>
                 </div>
             </div>
-        </div>
-        <div class="col-md-4 mb-3">
-            <div class="card shadow-sm">
-                <div class="card-body">
-                    <h5 class="card-title"><?= t('total_promotions') ?></h5>
-                    <p class="card-text fs-4"><?= $promotionRepository->getTotalPromotions() ?></p>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-4 mb-3">
-            <div class="card shadow-sm">
-                <div class="card-body">
-                    <h5 class="card-title"><?= t('total_files') ?></h5>
-                    <p class="card-text fs-4"><?= $fileRepository->getTotalFiles() ?></p>
-                </div>
-            </div>
-        </div>
+        <?php endforeach; ?>
     </div>
     <hr>
     <div class="row">
@@ -138,8 +126,9 @@ $promotions = $promotionRepository->getPendingPromotions();
                     <table class="table table-hover mb-0">
                         <thead class="table-light">
                         <tr>
-                            <th>#</th>
                             <th><?= t('promotion_name') ?></th>
+                            <th><?= t('university') ?></th>
+                            <th><?= t('admin_requester') ?></th>
                             <th><?= t('promotion_request_date') ?></th>
                             <th class="text-end"><?= t('action') ?></th>
                         </tr>
@@ -147,8 +136,9 @@ $promotions = $promotionRepository->getPendingPromotions();
                         <tbody>
                         <?php foreach ($promotions as $promo): ?>
                             <tr>
-                                <td class="align-middle"><?= $promo['id'] ?></td>
-                                <td class="align-middle fw-bold"><?= htmlspecialchars($promo['name']) ?></td>
+                                <td class="align-middle fw-bold"><?= $plain($promo['name']) ?></td>
+                                <td class="align-middle"><?= $plain($promo['university_name']) ?></td>
+                                <td class="align-middle"><?= $promo['requester_email'] !== null ? $plain($promo['requester_email']) : '—' ?></td>
                                 <td class="align-middle"><?= date('d/m/Y H:i', strtotime($promo['created_at'])) ?></td>
                                 <td class="text-end">
                                     <form method="POST" class="d-inline">
@@ -163,7 +153,7 @@ $promotions = $promotionRepository->getPendingPromotions();
                                                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                                                 <input type="hidden" name="reject_promo_id" value="<?= htmlspecialchars($promo['id']) ?>">
                                                 <div class="modal-header">
-                                                    <h5 class="modal-title"><?= t('reject_promotion') ?> : <?= htmlspecialchars($promo['name']) ?></h5>
+                                                    <h5 class="modal-title"><?= t('reject_promotion') ?> : <?= $plain($promo['name']) ?></h5>
                                                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                                                 </div>
                                                 <div class="modal-body">

@@ -165,10 +165,20 @@ final class PromotionRepository extends DatabaseRepository
         return $stmt->fetch() ?: null;
     }
 
+    /**
+     * Promotion requests waiting for approval, oldest first, with university_name and requester_email
+     * (null if the requester's account no longer exists).
+     */
     public function getPendingPromotions(): array
     {
-        $stmt = $this->connection()->query("SELECT * FROM promotions WHERE status = 'pending' ORDER BY created_at DESC");
-        return $stmt->fetchAll();
+        return $this->connection()->query(
+            "SELECT p.*, un.name AS university_name, u.email AS requester_email
+             FROM promotions p
+             JOIN universities un ON un.id = p.university_id
+             LEFT JOIN users u ON u.id = p.created_by
+             WHERE p.status = 'pending'
+             ORDER BY p.created_at"
+        )->fetchAll();
     }
 
     /**
@@ -237,10 +247,22 @@ final class PromotionRepository extends DatabaseRepository
         }
     }
 
-    public function getTotalPromotions(): int
+    /**
+     * Figures for the administration dashboard.
+     *
+     * @return array{universities: int, active_promotions: int, pending_promotions: int, users: int, memberships: int, files: int}
+     */
+    public function getDashboardCounts(): array
     {
-        $stmt = $this->connection()->query("SELECT COUNT(*) FROM promotions");
-        return (int) $stmt->fetchColumn();
+        $row = $this->connection()->query(
+            "SELECT (SELECT COUNT(*) FROM universities) AS universities,
+                    (SELECT COUNT(*) FROM promotions WHERE status = 'active') AS active_promotions,
+                    (SELECT COUNT(*) FROM promotions WHERE status = 'pending') AS pending_promotions,
+                    (SELECT COUNT(*) FROM users) AS users,
+                    (SELECT COUNT(*) FROM promotion_members) AS memberships,
+                    (SELECT COUNT(*) FROM files) AS files"
+        )->fetch();
+        return array_map('intval', $row);
     }
 
     public function getEnabledAnnouncement(string $promotion_id): ?string

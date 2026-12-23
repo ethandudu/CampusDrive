@@ -324,12 +324,6 @@ final class UserRepository extends DatabaseRepository
         return $this->updateUserPassword($userId, $password, $password);
     }
 
-    public function getTotalUsers(): int
-    {
-        $stmt = $this->connection()->query("SELECT COUNT(*) FROM users");
-        return (int) $stmt->fetchColumn();
-    }
-
     /**
      * Every account with its promotions: 'memberships' lists promotion_id, name, status, role and the
      * promotion's ambassador_count, ambassadors first.

@@ -923,4 +923,27 @@ final class AdminPagesTest extends TestCase
         $this->assertContains('Location: admin_promotions.php?success=admin_promotion_deleted', $headers);
         $this->assertSame(0, (int) $this->db->query("SELECT COUNT(*) FROM promotions WHERE id = '{$this->promotionId}'")->fetchColumn());
     }
+
+    public function testDashboardShowsCountsAndWhoRequestedEachPromotion(): void
+    {
+        [, $adminEmail] = $this->createUser('admin');
+        [$requesterId, $requesterEmail] = $this->createUser('student');
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id, created_by) VALUES (?, 'Requested & pending', 'pending', ?, ?)")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db), $requesterId]);
+        $pending = (int) $this->db->query("SELECT COUNT(*) FROM promotions WHERE status = 'pending'")->fetchColumn();
+        $memberships = (int) $this->db->query('SELECT COUNT(*) FROM promotion_members')->fetchColumn();
+
+        $this->login($adminEmail);
+        [, $page] = $this->request('admin.php');
+        $this->assertStringContainsString('data-count="pending_promotions">' . $pending . '<', $page);
+        $this->assertStringContainsString('data-count="memberships">' . $memberships . '<', $page);
+        foreach (['universities', 'active_promotions', 'users', 'files'] as $key) {
+            $this->assertStringContainsString('data-count="' . $key . '"', $page);
+        }
+        $this->assertStringContainsString('Requested &amp; pending', $page);
+        $this->assertStringNotContainsString('&amp;amp;', $page);
+        $this->assertStringContainsString('Test university example.com', $page);
+        $this->assertStringContainsString($requesterEmail, $page);
+    }
 }

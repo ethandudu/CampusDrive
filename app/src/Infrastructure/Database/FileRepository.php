@@ -233,12 +233,6 @@ final class FileRepository extends DatabaseRepository
         return $folderId;
     }
 
-    public function getTotalFiles(): int
-    {
-        $stmt = $this->connection()->query("SELECT COUNT(*) FROM files");
-        return (int) $stmt->fetchColumn();
-    }
-
     private function withFileCounts(array $folders): array
     {
         foreach ($folders as &$folder) {
