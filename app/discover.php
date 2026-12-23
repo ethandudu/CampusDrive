@@ -22,7 +22,11 @@ $memberships = new MembershipRepository();
 // Only known keys reach t(): the translations may contain trusted HTML.
 $errorKeys = ['promotion_inactive', 'promotion_missing'];
 $error = isset($_GET['error']) && is_string($_GET['error']) && in_array($_GET['error'], $errorKeys, true) ? t($_GET['error']) : '';
-$success = ($_GET['success'] ?? '') === 'promo_created' ? t('promotion_request_success') : '';
+$success = match ($_GET['success'] ?? '') {
+    'promo_created' => t('promotion_request_success'),
+    'promotion_left' => t('promotion_left'),
+    default => '',
+};
 $requestedName = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {

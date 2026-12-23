@@ -759,4 +759,70 @@ final class AdminPagesTest extends TestCase
         [, $page] = $this->request($area . '&success=member_removed');
         $this->assertStringContainsString('Le membre a été retiré de la promotion.', $page);
     }
+
+    public function testUsersLeaveAPromotionOrStepDownButNotAsLastAmbassador(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        [$otherAmbassadorId] = $this->createUser('student');
+        $university = TestUniversity::forDomain($this->db);
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->otherPromotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $soloId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $promotion = $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, ?, 'active', ?)");
+        $promotion->execute([$this->promotionId, 'Shared lead', $university]);
+        $promotion->execute([$this->otherPromotionId, 'Plain member', $university]);
+        $promotion->execute([$soloId, 'Solo lead', $university]);
+        $member = $this->db->prepare('INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, ?)');
+        $member->execute([$this->promotionId, $userId, 'ambassador']);
+        $member->execute([$this->promotionId, $otherAmbassadorId, 'ambassador']);
+        $member->execute([$this->otherPromotionId, $userId, 'member']);
+        $member->execute([$soloId, $userId, 'ambassador']);
+        $role = $this->db->prepare('SELECT role FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
+        $roleIn = function (string $promotionId) use ($role, $userId) {
+            $role->execute([$promotionId, $userId]);
+            return $role->fetchColumn();
+        };
+
+        try {
+            $this->login($email);
+            [, $page] = $this->request('settings.php');
+            $this->assertSame(2, substr_count($page, 'value="step_down"'));
+            $this->assertSame(3, substr_count($page, 'value="leave_promotion"'));
+            $this->assertSame(2, preg_match_all('/value="(step_down|leave_promotion)"[^>]*disabled/', $page), 'both buttons are disabled for the solo lead');
+            $this->assertStringContainsString('dernier ambassadeur de cette promotion', $page);
+            preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+            $post = fn(string $action, string $promotionId): array => $this->request('settings.php', [
+                'csrf_token' => $match[1], 'action' => $action, 'promotion_id' => $promotionId,
+            ]);
+
+            // The last ambassador can neither step down nor leave, whatever the page shows.
+            foreach (['step_down', 'leave_promotion'] as $action) {
+                [, $body] = $post($action, $soloId);
+                $this->assertStringContainsString('nommez d’abord un autre ambassadeur', $body);
+                $this->assertSame('ambassador', $roleIn($soloId));
+            }
+            [, $body] = $post('step_down', $this->otherPromotionId);
+            $this->assertStringContainsString('Une erreur', $body);
+            $this->assertSame('member', $roleIn($this->otherPromotionId));
+
+            [$headers] = $post('step_down', $this->promotionId);
+            $this->assertContains('Location: settings.php?success=ambassador_stepped_down', $headers);
+            $this->assertSame('member', $roleIn($this->promotionId));
+            [$headers] = $post('leave_promotion', $this->promotionId);
+            $this->assertContains('Location: settings.php?success=promotion_left', $headers);
+            $this->assertFalse($roleIn($this->promotionId));
+            [$headers] = $post('leave_promotion', $this->otherPromotionId);
+            $this->assertContains('Location: settings.php?success=promotion_left', $headers);
+
+            // Leaving the last promotion leads to the hub.
+            $member->execute([$soloId, $otherAmbassadorId, 'ambassador']);
+            [$headers] = $post('leave_promotion', $soloId);
+            $this->assertContains('Location: discover.php?success=promotion_left', $headers);
+            $this->assertFalse($roleIn($soloId));
+            [, $hub] = $this->request('discover.php?success=promotion_left');
+            $this->assertStringContainsString('Vous avez quitté la promotion.', $hub);
+        } finally {
+            $this->db->prepare('DELETE FROM promotions WHERE id = ?')->execute([$soloId]);
+        }
+    }
 }

@@ -25,8 +25,9 @@ if (isset($_GET['error'])) {
         $error = t('generic_error');
     }
 } elseif (isset($_GET['success'])) {
-    if ($_GET['success'] === 'language_updated') {
-        $success = t('language_updated');
+    // Only known keys reach t(): the translations may contain trusted HTML.
+    if (in_array($_GET['success'], ['language_updated', 'promotion_left', 'ambassador_stepped_down'], true)) {
+        $success = t($_GET['success']);
     }
 }
 
@@ -114,7 +115,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'revok
     }
 }
 
+// Leave a promotion, or only its ambassador role. The last ambassador of a promotion can do neither.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? null, ['leave_promotion', 'step_down'], true)) {
+    $promotionId = is_string($_POST['promotion_id'] ?? null) ? $_POST['promotion_id'] : '';
+    $memberships = new MembershipRepository();
+    try {
+        if ($_POST['action'] === 'leave_promotion') {
+            $memberships->removeMember($promotionId, (string) $user['id']);
+            // Without any promotion left, the hub is the user's page: join or request one there.
+            header('Location: ' . ($memberships->listForUser((string) $user['id']) ? 'settings.php?success=promotion_left' : 'discover.php?success=promotion_left'));
+        } else {
+            if ($memberships->getRole($promotionId, (string) $user['id']) !== MembershipRepository::ROLE_AMBASSADOR) {
+                throw new InvalidArgumentException('membership_missing');
+            }
+            $memberships->setRole($promotionId, (string) $user['id'], MembershipRepository::ROLE_MEMBER);
+            header('Location: settings.php?success=ambassador_stepped_down');
+        }
+        exit;
+    } catch (InvalidArgumentException $e) {
+        $error = t($e->getMessage() === 'last_ambassador' ? 'leave_last_ambassador' : 'generic_error');
+    }
+}
+
 $myPromotions = (new MembershipRepository())->listForUser((string) $user['id']);
+$lastAmbassadorOf = (new MembershipRepository())->promotionsWhereLastAmbassador((string) $user['id']);
 $homePage = userHomePage((string) $user['id'], (string) $user['role']);
 ?>
 <!DOCTYPE html>
@@ -170,8 +194,22 @@ $homePage = userHomePage((string) $user['id'], (string) $user['role']);
                                             <span class="badge bg-warning text-dark ms-1"><?= t('pending_approval') ?></span>
                                         <?php endif; ?>
                                     </span>
-                                    <?php if ($promotion['status'] === 'active'): ?>
-                                        <a class="btn btn-outline-primary btn-sm" href="student.php?promotion=<?= htmlspecialchars(urlencode((string) $promotion['id']), ENT_QUOTES, 'UTF-8') ?>"><?= t('open_promotion') ?></a>
+                                    <span class="d-flex flex-wrap gap-2">
+                                        <?php if ($promotion['status'] === 'active'): ?>
+                                            <a class="btn btn-outline-primary btn-sm" href="student.php?promotion=<?= htmlspecialchars(urlencode((string) $promotion['id']), ENT_QUOTES, 'UTF-8') ?>"><?= t('open_promotion') ?></a>
+                                        <?php endif; ?>
+                                        <?php $isLastAmbassador = in_array((string) $promotion['id'], $lastAmbassadorOf, true); ?>
+                                        <form method="POST" action="settings.php" class="d-inline-flex gap-2">
+                                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="promotion_id" value="<?= htmlspecialchars((string) $promotion['id'], ENT_QUOTES, 'UTF-8') ?>">
+                                            <?php if ($promotion['role'] === MembershipRepository::ROLE_AMBASSADOR): ?>
+                                                <button type="submit" name="action" value="step_down" class="btn btn-outline-secondary btn-sm" <?= $isLastAmbassador ? 'disabled' : '' ?> onclick="return confirm(<?= htmlspecialchars(json_encode(t('step_down_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('step_down') ?></button>
+                                            <?php endif; ?>
+                                            <button type="submit" name="action" value="leave_promotion" class="btn btn-outline-danger btn-sm" <?= $isLastAmbassador ? 'disabled' : '' ?> onclick="return confirm(<?= htmlspecialchars(json_encode(t('leave_promotion_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('leave_promotion') ?></button>
+                                        </form>
+                                    </span>
+                                    <?php if ($isLastAmbassador): ?>
+                                        <small class="text-muted w-100"><?= t('last_ambassador_help') ?></small>
                                     <?php endif; ?>
                                 </li>
                             <?php endforeach; ?>
