@@ -56,7 +56,7 @@ services:
     restart: unless-stopped
     networks:
       - campusdrive_network
-      - storage_network
+      - s3_network
 
   worker:
     build: .
@@ -94,7 +94,7 @@ services:
     networks:
       - campusdrive_network
       - scanner_network
-      - storage_network
+      - s3_network
 
   clamav:
     image: clamav/clamav:1.4_base
@@ -157,8 +157,12 @@ services:
   #   web    : writes to quarantine, reads clean files (the PHP container)
   #   worker : reads and writes both buckets (scan, promotion, deletion)
   #   admin  : only used by seaweed-init to create the buckets
+  # It is the only storage service the application can reach.
   seaweed-s3:
     <<: *seaweed
+    networks:
+      - storage_network
+      - s3_network
     environment:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
@@ -212,7 +216,7 @@ services:
     depends_on:
       - seaweed-s3
     networks:
-      - storage_network
+      - s3_network
 
 volumes:
   mariadb_data:
@@ -227,6 +231,11 @@ networks:
     driver: bridge
   scanner_network:
     driver: bridge
+  # Between the application and the S3 gateway, which checks the access keys.
+  s3_network:
+    driver: bridge
+    internal: true
+  # Master, volume and filer answer without any key: only the seaweed-* services join this network.
   storage_network:
     driver: bridge
     internal: true
