@@ -159,6 +159,28 @@ final class FileRepository extends DatabaseRepository
         return $stmt->execute([InputSanitizer::sanitize($file_id), $promotion_id]);
     }
 
+    /**
+     * Withdraws a file its author sent and no ambassador has approved yet.
+     *
+     * @return bool false if there is no such file: another person's, or approved in the meantime
+     */
+    public function cancelPendingFile(string $userId, string $promotionId, string $fileId): bool
+    {
+        $db = $this->connection();
+        $db->beginTransaction();
+        try {
+            // Locked, so that an ambassador cannot approve it at the same moment.
+            $stmt = $db->prepare("SELECT id FROM files WHERE id = ? AND promotion_id = ? AND user_id = ? AND status = 'pending' FOR UPDATE");
+            $stmt->execute([$fileId, $promotionId, $userId]);
+            $cancelled = $stmt->fetchColumn() !== false && $this->rejectPromotionFile($promotionId, $fileId);
+            $db->commit();
+            return $cancelled;
+        } catch (\Throwable $e) {
+            $db->rollBack();
+            throw $e;
+        }
+    }
+
     public function rejectPromotionFile(string $promotion_id, string $file_id): bool
     {
         $db = $this->connection();

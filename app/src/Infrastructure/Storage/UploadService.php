@@ -2,6 +2,7 @@
 
 namespace CampusDrive\Infrastructure\Storage;
 
+use CampusDrive\Infrastructure\Database\RateLimitRepository;
 use CampusDrive\Infrastructure\Queue\JobQueue;
 use CampusDrive\Infrastructure\Queue\JobType;
 use InvalidArgumentException;
@@ -15,6 +16,12 @@ use Throwable;
  */
 final class UploadService
 {
+    /** Files of one person waiting for the scan or for an ambassador, in each promotion. */
+    public const MAX_PENDING_FILES = 10;
+    /** What one person can send in 24 hours, in all their promotions. A cancelled file still counts. */
+    public const MAX_DAILY_BYTES = 100 * 1024 * 1024;
+    private const DAY = 86400;
+
     public function __construct(
         private readonly PDO $db,
         private readonly FileStorage $storage,
@@ -27,6 +34,7 @@ final class UploadService
      *
      * @return string the new file id
      * @throws InvalidArgumentException when the target folder does not belong to the promotion
+     * @throws UploadLimitException when the author has reached a limit
      * @throws StorageException when the object could not be stored
      */
     public function submit(
@@ -50,11 +58,22 @@ final class UploadService
             throw new StorageException('Unable to read the uploaded file.');
         }
 
+        $limits = new RateLimitRepository($this->db);
+        $this->checkPendingFiles($userId, $promotionId);
+        if ($limits->count('upload_bytes', $userId) + $size > self::MAX_DAILY_BYTES) {
+            throw new UploadLimitException('upload_daily_limit');
+        }
         $this->storage->put(StorageArea::Quarantine, $key, $temporaryPath, $mimeType);
 
         try {
             $fileId = (string) $this->db->query('SELECT UUID()')->fetchColumn();
             $this->db->beginTransaction();
+            // Checked again, one upload of this person at a time: simultaneous ones cannot exceed the limits.
+            $this->db->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE')->execute([$userId]);
+            $this->checkPendingFiles($userId, $promotionId);
+            if ($limits->hit('upload_bytes', $userId, self::DAY, $size) > self::MAX_DAILY_BYTES) {
+                throw new UploadLimitException('upload_daily_limit'); // rolled back: this file is not counted
+            }
             $this->db->prepare(
                 "INSERT INTO files
                     (id, user_id, promotion_id, original_name, file_path, file_type, folder_id, status,
@@ -75,6 +94,20 @@ final class UploadService
                 // A leftover quarantine object is harmless: it is never served.
             }
             throw $e;
+        }
+    }
+
+    /** @throws UploadLimitException */
+    private function checkPendingFiles(string $userId, string $promotionId): void
+    {
+        // A file refused by the antivirus, or that could not be scanned, no longer waits for anything.
+        $stmt = $this->db->prepare(
+            "SELECT COUNT(*) FROM files
+              WHERE user_id = ? AND promotion_id = ? AND status = 'pending' AND processing_status NOT IN ('infected', 'failed')"
+        );
+        $stmt->execute([$userId, $promotionId]);
+        if ((int) $stmt->fetchColumn() >= self::MAX_PENDING_FILES) {
+            throw new UploadLimitException('upload_pending_limit');
         }
     }
 

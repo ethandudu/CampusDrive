@@ -7,6 +7,7 @@ use CampusDrive\Infrastructure\Database\SettingsRepository;
 use CampusDrive\Infrastructure\Queue\DatabaseJobQueue;
 use CampusDrive\Infrastructure\Storage\S3FileStorage;
 use CampusDrive\Infrastructure\Storage\StorageException;
+use CampusDrive\Infrastructure\Storage\UploadLimitException;
 use CampusDrive\Infrastructure\Storage\UploadService;
 
 require_once 'utils/db.php';
@@ -76,6 +77,24 @@ $studentAnnouncement_storage_key = $studentAnnouncement === null
         ? null
         : 'campusdrive_student_announcement_' . $user_id . '_' . hash('sha256', $studentAnnouncement);
 
+if (isset($_GET['cancelled'])) {
+    $message = t('upload_cancelled');
+}
+
+// Withdraw a file of this student that is still pending
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && inputString($_POST, 'action') === 'cancel_upload') {
+    if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+        die(t('security_error'));
+    }
+    $cancelled = $fileRepository->cancelPendingFile((string) $user_id, $promo_id, inputString($_POST, 'file_id'));
+    (new LogRepository())->log('file_upload_cancelled', $cancelled, (string) $user_id);
+    if ($cancelled) {
+        header('Location: student.php' . $promotionQuery . '&cancelled=1');
+        exit;
+    }
+    $error = t('upload_cancel_failed');
+}
+
 // Upload file handling
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
     if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
@@ -128,6 +147,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
                 $result = 'queued';
             } catch (InvalidArgumentException) {
                 $result = 'invalid_folder';
+            } catch (UploadLimitException $exception) {
+                $result = $exception->getMessage();
             } catch (StorageException | PDOException $exception) {
                 error_log('Upload failed: ' . $exception::class);
                 $result = 'save_error';
@@ -137,6 +158,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
                 $message = t('file_upload_queued');
             } elseif ($result === 'invalid_folder') {
                 $error = t('file_upload_error');
+            } elseif (in_array($result, ['upload_pending_limit', 'upload_daily_limit'], true)) {
+                $error = t($result, [
+                        'files' => UploadService::MAX_PENDING_FILES,
+                        'megabytes' => intdiv(UploadService::MAX_DAILY_BYTES, 1024 * 1024),
+                ]);
             } else {
                 $error = t('file_save_error');
             }
@@ -206,7 +232,17 @@ if (!$my_pending_files) {
                                         default => 'bg-secondary',
                                     };
                                     ?>
-                                    <span class="badge <?= $badgeClass ?>"><?= $processing !== null ? t('processing_' . $processing) : t('pending') ?></span>
+                                    <span class="d-flex align-items-center gap-2 flex-shrink-0">
+                                        <span class="badge <?= $badgeClass ?>"><?= $processing !== null ? t('processing_' . $processing) : t('pending') ?></span>
+                                        <?php if (isset($p_file['id'])): ?>
+                                            <form method="POST" action="student.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" class="m-0">
+                                                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                                                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promo_id, ENT_QUOTES, 'UTF-8') ?>">
+                                                <input type="hidden" name="file_id" value="<?= htmlspecialchars((string) $p_file['id'], ENT_QUOTES, 'UTF-8') ?>">
+                                                <button type="submit" name="action" value="cancel_upload" class="btn btn-sm btn-outline-danger" onclick="return confirm(<?= htmlspecialchars(json_encode(t('cancel_upload_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('cancel') ?></button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </span>
                                 </li>
                             <?php endforeach; ?>
                         </ul>

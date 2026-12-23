@@ -38,16 +38,18 @@ final class RateLimitRepository extends DatabaseRepository
     /**
      * Counts one attempt and returns the number of attempts in the current period, this one included. Count
      * before checking a password, then release() a correct one: simultaneous requests cannot exceed the limit.
+     *
+     * @param int $amount what the attempt weighs, when the limit is not a number of attempts (bytes sent)
      */
-    public function hit(string $name, string $subject, int $window): int
+    public function hit(string $name, string $subject, int $window, int $amount = 1): int
     {
         $now = time();
         $this->connection()->prepare(
-            'INSERT INTO rate_limits (limit_key, hits, expires_at) VALUES (?, 1, ?)
+            'INSERT INTO rate_limits (limit_key, hits, expires_at) VALUES (?, ?, ?)
              ON DUPLICATE KEY UPDATE
-                hits = IF(expires_at <= ?, 1, hits + 1),
+                hits = IF(expires_at <= ?, VALUES(hits), hits + VALUES(hits)),
                 expires_at = IF(expires_at <= ?, VALUES(expires_at), expires_at)'
-        )->execute([self::key($name, $subject), $now + $window, $now, $now]);
+        )->execute([self::key($name, $subject), $amount, $now + $window, $now, $now]);
         return $this->count($name, $subject);
     }
 
