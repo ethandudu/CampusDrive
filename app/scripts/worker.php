@@ -9,6 +9,7 @@
 
 use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\LogRepository;
+use CampusDrive\Infrastructure\Database\RetentionRepository;
 use CampusDrive\Infrastructure\Queue\CleanupJobHandler;
 use CampusDrive\Infrastructure\Queue\DatabaseJobQueue;
 use CampusDrive\Infrastructure\Queue\DeleteObjectJobHandler;
@@ -52,7 +53,7 @@ $notify = static function (array $file, string $verdict) use ($db): void {
 $handlers = [
     new ScanJobHandler($db, $storage, ClamAvScanner::fromEnvironment(), $notify),
     new DeleteObjectJobHandler($storage),
-    new CleanupJobHandler($db, $storage, $queue),
+    new CleanupJobHandler($db, $storage, $queue, retention: new RetentionRepository($db)),
 ];
 
 if (!$queue->isScheduled(JobType::Cleanup, 6)) {

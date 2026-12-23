@@ -2,6 +2,7 @@
 
 namespace CampusDrive\Infrastructure\Queue;
 
+use CampusDrive\Infrastructure\Database\RetentionRepository;
 use CampusDrive\Infrastructure\Storage\FileStorage;
 use CampusDrive\Infrastructure\Storage\ObjectKey;
 use CampusDrive\Infrastructure\Storage\StorageArea;
@@ -9,8 +10,9 @@ use CampusDrive\Infrastructure\Storage\StorageException;
 use PDO;
 
 /**
- * Housekeeping: removes finished jobs, and the rows (and leftover quarantine objects) of uploads
- * that were refused as infected or could not be scanned, once users have had time to see the outcome.
+ * Housekeeping: removes finished jobs, the rows (and leftover quarantine objects) of uploads that were
+ * refused as infected or could not be scanned, once users have had time to see the outcome, and the
+ * personal data past its retention period (RetentionRepository).
  */
 final class CleanupJobHandler implements JobHandler
 {
@@ -19,6 +21,7 @@ final class CleanupJobHandler implements JobHandler
         private readonly FileStorage $storage,
         private readonly DatabaseJobQueue $queue,
         private readonly int $keepDays = 7,
+        private readonly ?RetentionRepository $retention = null,
     ) {
     }
 
@@ -30,6 +33,7 @@ final class CleanupJobHandler implements JobHandler
     public function handle(Job $job): void
     {
         $this->queue->purgeDone($this->keepDays);
+        $this->retention?->purge();
 
         $stmt = $this->db->prepare(
             "SELECT id, promotion_id, file_path FROM files
