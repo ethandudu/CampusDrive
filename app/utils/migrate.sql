@@ -258,9 +258,14 @@ BEGIN
         ALTER TABLE logs
             ADD COLUMN IF NOT EXISTS details VARCHAR(500) DEFAULT NULL AFTER ip_address;
 
-        -- NULL: the invitation does not expire (all the invitations sent before this version).
+        -- Invitations expire. Those sent before this version had no end date: they expire now.
         ALTER TABLE invitations
             ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP NULL DEFAULT NULL AFTER is_used;
+        UPDATE invitations
+        SET expires_at = CURRENT_TIMESTAMP
+        WHERE expires_at IS NULL;
+        ALTER TABLE invitations
+            MODIFY expires_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP;
 
         UPDATE settings
         SET value = '3'

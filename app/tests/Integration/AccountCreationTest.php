@@ -57,6 +57,7 @@ final class AccountCreationTest extends TestCase
 
     private function invitation(?string $expiresAt = null): string
     {
+        $expiresAt ??= date('Y-m-d H:i:s', time() + 86400);
         if ($this->promotionId === null) {
             $this->promotionId = (string) $this->pdo->query('SELECT UUID()')->fetchColumn();
             $this->pdo->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'Account test', 'active', ?)")

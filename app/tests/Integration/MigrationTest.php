@@ -197,8 +197,9 @@ final class MigrationTest extends TestCase
             $this->assertNull($promotion['description']);
         }
 
-        $invitation = $this->db->query('SELECT expires_at, is_used FROM invitations')->fetch();
-        $this->assertNull($invitation['expires_at']);
+        // The invitation sent before the migration expired with it.
+        $invitation = $this->db->query('SELECT expires_at <= NOW() AS expired, is_used FROM invitations')->fetch();
+        $this->assertSame(1, (int) $invitation['expired']);
         $this->assertSame(0, (int) $invitation['is_used']);
         $this->assertSame(
             $ids['ambassador'],

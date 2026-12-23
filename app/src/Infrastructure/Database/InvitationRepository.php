@@ -12,7 +12,7 @@ final class InvitationRepository extends DatabaseRepository
     public function getInvitationByToken(string $token): ?array
     {
         $stmt = $this->connection()->prepare(
-            'SELECT * FROM invitations WHERE token = ? AND is_used = 0 AND (expires_at IS NULL OR expires_at > NOW())'
+            'SELECT * FROM invitations WHERE token = ? AND is_used = 0 AND expires_at > NOW()'
         );
         $stmt->execute([InputSanitizer::sanitize($token)]);
         return $stmt->fetch() ?: null;
@@ -29,7 +29,7 @@ final class InvitationRepository extends DatabaseRepository
             return null;
         }
         $stmt = $this->connection()->prepare(
-            'UPDATE invitations SET is_used = 1 WHERE id = ? AND is_used = 0 AND (expires_at IS NULL OR expires_at > NOW())'
+            'UPDATE invitations SET is_used = 1 WHERE id = ? AND is_used = 0 AND expires_at > NOW()'
         );
         $stmt->execute([$invitation['id']]);
         return $stmt->rowCount() === 1 ? $invitation : null;
@@ -81,7 +81,7 @@ final class InvitationRepository extends DatabaseRepository
     {
         $stmt = $this->connection()->prepare(
             'SELECT COUNT(*) FROM invitations
-             WHERE email = ? AND promotion_id = ? AND is_used = 0 AND (expires_at IS NULL OR expires_at > NOW())'
+             WHERE email = ? AND promotion_id = ? AND is_used = 0 AND expires_at > NOW()'
         );
         $stmt->execute([InputSanitizer::sanitize($email), InputSanitizer::sanitize($promotion_id)]);
         return $stmt->fetchColumn() > 0;
@@ -119,7 +119,7 @@ final class InvitationRepository extends DatabaseRepository
     {
         $stmt = $this->connection()->prepare(
             "SELECT i.*, CASE WHEN i.is_used = 1 THEN 'used'
-                              WHEN i.expires_at IS NOT NULL AND i.expires_at <= NOW() THEN 'expired'
+                              WHEN i.expires_at <= NOW() THEN 'expired'
                               ELSE 'pending' END AS state
              FROM invitations i WHERE i.promotion_id = ? ORDER BY i.created_at DESC"
         );
