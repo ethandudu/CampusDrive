@@ -597,8 +597,8 @@ final class AdminPagesTest extends TestCase
             [, $page] = $this->request('ambassador.php?promotion=' . $this->promotionId);
             $this->assertStringContainsString('Ambassador A', $page);
             // Every form of the page carries the promotion (the per-file and per-invitation forms are absent: none yet).
-            $this->assertSame(5, substr_count($page, 'name="promotion_id" value="' . $this->promotionId . '"'));
-            $this->assertSame(6, preg_match_all('/<form\\b[^>]*method="post"/i', $page), 'the 5 forms and the logout form');
+            $this->assertSame(6, substr_count($page, 'name="promotion_id" value="' . $this->promotionId . '"'));
+            $this->assertSame(7, preg_match_all('/<form\\b[^>]*method="post"/i', $page), 'the 6 forms and the logout form');
             preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
             $csrf = $match[1];
 
@@ -978,5 +978,77 @@ final class AdminPagesTest extends TestCase
         $this->assertStringNotContainsString('&amp;amp;', $page);
         $this->assertStringContainsString('Test university example.com', $page);
         $this->assertStringContainsString($requesterEmail, $page);
+    }
+
+    public function testAmbassadorsAndAdminsSetThePromotionPrivacy(): void
+    {
+        [$ambassadorId, $ambassadorEmail] = $this->createUser('student');
+        [, $memberEmail] = $this->createUser('student');
+        [$adminId, $adminEmail] = $this->createUser('admin');
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'Private & co', 'active', ?)")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
+        $member = $this->db->prepare('INSERT INTO promotion_members (promotion_id, user_id, role) SELECT ?, id, ? FROM users WHERE email = ?');
+        $member->execute([$this->promotionId, 'ambassador', $ambassadorEmail]);
+        $member->execute([$this->promotionId, 'member', $memberEmail]);
+        $settings = $this->db->prepare('SELECT description, visibility, join_policy FROM promotions WHERE id = ?');
+        $current = function () use ($settings): array {
+            $settings->execute([$this->promotionId]);
+            return $settings->fetch();
+        };
+        $area = 'ambassador.php?promotion=' . urlencode($this->promotionId);
+
+        $this->login($ambassadorEmail);
+        [, $page] = $this->request($area);
+        $this->assertStringContainsString('id="privacy"', $page);
+        $this->assertMatchesRegularExpression('/name="visibility" id="visibility-hidden" value="hidden" checked/', $page);
+        $this->assertMatchesRegularExpression('/name="join_policy" id="join-invite" value="invite" checked/', $page);
+        preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+        $post = fn(array $fields): array => $this->request('ambassador.php', ['csrf_token' => $match[1], 'promotion_id' => $this->promotionId, 'action' => 'update_privacy'] + $fields);
+
+        [$headers] = $post(['description' => '<b>Bienvenue</b>', 'visibility' => 'visible', 'join_policy' => 'request']);
+        $this->assertContains('Location: ' . $area . '&success=privacy_updated', $headers);
+        $this->assertSame(['description' => '<b>Bienvenue</b>', 'visibility' => 'visible', 'join_policy' => 'request'], $current());
+        [, $page] = $this->request($area . '&success=privacy_updated');
+        $this->assertStringContainsString('&lt;b&gt;Bienvenue&lt;/b&gt;</textarea>', $page);
+        $this->assertMatchesRegularExpression('/value="request" checked/', $page);
+
+        [$headers] = $post(['description' => '', 'visibility' => 'hidden', 'join_policy' => 'open']);
+        $this->assertContains('Location: ' . $area . '&success=privacy_updated', $headers);
+        $this->assertSame(['description' => null, 'visibility' => 'hidden', 'join_policy' => 'invite'], $current());
+        foreach ([[['description' => str_repeat('a', 501), 'visibility' => 'visible', 'join_policy' => 'open'], 'promotion_description_too_long'],
+                  [['description' => '', 'visibility' => 'everyone', 'join_policy' => 'open'], 'invalid_privacy_settings']] as [$fields, $key]) {
+            [$headers] = $post($fields);
+            $this->assertContains('Location: ' . $area . '&error=' . $key, $headers);
+        }
+        $this->assertSame('hidden', $current()['visibility']);
+
+        // A plain member cannot change them.
+        $this->cookie = '';
+        $this->login($memberEmail);
+        [, $studentPage] = $this->request('student.php?promotion=' . urlencode($this->promotionId));
+        preg_match('/name="csrf_token" value="([^"]+)"/', $studentPage, $match);
+        [$headers] = $this->request('ambassador.php', ['csrf_token' => $match[1], 'promotion_id' => $this->promotionId, 'action' => 'update_privacy', 'description' => '', 'visibility' => 'visible', 'join_policy' => 'open']);
+        $this->assertContains('Location: student.php?promotion=' . urlencode($this->promotionId), $headers);
+        $this->assertSame('hidden', $current()['visibility']);
+
+        // The administrator sets them on the promotion's page.
+        $this->cookie = '';
+        $this->login($adminEmail);
+        $adminPage = 'admin_promotion.php?id=' . $this->promotionId;
+        [, $page] = $this->request($adminPage);
+        $this->assertStringContainsString('id="privacy"', $page);
+        preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+        [$headers] = $this->request($adminPage, ['csrf_token' => $match[1], 'promotion_id' => $this->promotionId, 'action' => 'privacy', 'description' => 'Open to all', 'visibility' => 'visible', 'join_policy' => 'open']);
+        $this->assertContains('Location: ' . $adminPage . '&success=privacy_updated', $headers);
+        $this->assertSame(['description' => 'Open to all', 'visibility' => 'visible', 'join_policy' => 'open'], $current());
+
+        $logs = $this->db->prepare("SELECT user_id, details FROM logs WHERE action = 'promotion_privacy_changed' AND details LIKE ? ORDER BY id");
+        $logs->execute(['%(' . $this->promotionId . ')%']);
+        $this->assertSame([
+            ['user_id' => $ambassadorId, 'details' => 'promotion: Private & co (' . $this->promotionId . ') · visibility: visible · join: request'],
+            ['user_id' => $ambassadorId, 'details' => 'promotion: Private & co (' . $this->promotionId . ') · visibility: hidden · join: invite'],
+            ['user_id' => $adminId, 'details' => 'promotion: Private & co (' . $this->promotionId . ') · visibility: visible · join: open'],
+        ], $logs->fetchAll());
     }
 }

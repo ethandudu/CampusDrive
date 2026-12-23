@@ -11,6 +11,13 @@ use RuntimeException;
 
 final class PromotionRepository extends DatabaseRepository
 {
+    public const VISIBILITY_HIDDEN = 'hidden';
+    public const VISIBILITY_VISIBLE = 'visible';
+    public const JOIN_INVITE = 'invite';
+    public const JOIN_REQUEST = 'request';
+    public const JOIN_OPEN = 'open';
+    public const DESCRIPTION_MAX_LENGTH = 500;
+
     /**
      * Creates a pending promotion for the signed-in user, who becomes its ambassador (promotion_members).
      *
@@ -196,6 +203,32 @@ final class PromotionRepository extends DatabaseRepository
              FROM promotions p JOIN universities un ON un.id = p.university_id
              ORDER BY p.name, p.id"
         )->fetchAll();
+    }
+
+    /**
+     * Sets what the hub shows of a promotion and how one joins it. The description is stored as plain text
+     * (escape it on display), null when empty. A hidden promotion can only be joined by invitation: the join
+     * policy is forced to 'invite'.
+     */
+    public function updatePrivacy(string $promotionId, string $description, string $visibility, string $joinPolicy): void
+    {
+        $description = trim(str_replace("\r\n", "\n", $description));
+        if (mb_strlen($description) > self::DESCRIPTION_MAX_LENGTH) {
+            throw new InvalidArgumentException('promotion_description_too_long');
+        }
+        if (preg_match('/[\x00-\x09\x0B-\x1F\x7F]/', $description)
+            || !in_array($visibility, [self::VISIBILITY_HIDDEN, self::VISIBILITY_VISIBLE], true)
+            || !in_array($joinPolicy, [self::JOIN_INVITE, self::JOIN_REQUEST, self::JOIN_OPEN], true)) {
+            throw new InvalidArgumentException('invalid_privacy_settings');
+        }
+        if ($visibility === self::VISIBILITY_HIDDEN) {
+            $joinPolicy = self::JOIN_INVITE;
+        }
+        $stmt = $this->connection()->prepare('UPDATE promotions SET description = ?, visibility = ?, join_policy = ? WHERE id = ?');
+        $stmt->execute([$description === '' ? null : $description, $visibility, $joinPolicy, $promotionId]);
+        if ($stmt->rowCount() === 0 && $this->getPromotionDetails($promotionId) === null) {
+            throw new InvalidArgumentException('admin_record_missing');
+        }
     }
 
     public function renameForAdmin(string $promotionId, string $name): void

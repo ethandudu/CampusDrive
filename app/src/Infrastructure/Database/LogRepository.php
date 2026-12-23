@@ -164,6 +164,20 @@ final class LogRepository extends DatabaseRepository
         $this->log($action, true, $actorId, null, $details);
     }
 
+    /** Records a change of a promotion's description, visibility or join policy, with the new values. */
+    public function logPromotionPrivacy(?string $actorId, string $promotionId, string $visibility, string $joinPolicy): void
+    {
+        try {
+            $stmt = $this->connection()->prepare('SELECT name FROM promotions WHERE id = ?');
+            $stmt->execute([$promotionId]);
+            $name = html_entity_decode((string) $stmt->fetchColumn(), ENT_QUOTES, 'UTF-8');
+        } catch (Throwable) {
+            $name = '';
+        }
+        $this->log('promotion_privacy_changed', true, $actorId, null,
+            'promotion: ' . $name . ' (' . $promotionId . ') · visibility: ' . $visibility . ' · join: ' . $joinPolicy);
+    }
+
     public function logInvitationSent(bool $success, ?string $userId, ?string $userEmail): void
     {
         $this->log('invitation_sent', $success, $userId, $userEmail);

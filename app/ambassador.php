@@ -48,7 +48,9 @@ $error = '';
 // so arbitrary user input must never reach t().
 $allowedErrorKeys = ['invalid_email_domain', 'invite_other_university', 'invite_already_member', 'email_already_invited', 'file_access_denied', 'folder_creation_failed'];
 $allowedErrorKeys[] = 'member_action_denied';
-$allowedSuccessKeys = ['invitation_deleted', 'file_renamed', 'invitation_sent', 'member_removed', 'ambassador_appointed'];
+$allowedErrorKeys[] = 'invalid_privacy_settings';
+$allowedErrorKeys[] = 'promotion_description_too_long';
+$allowedSuccessKeys = ['invitation_deleted', 'file_renamed', 'invitation_sent', 'member_removed', 'ambassador_appointed', 'privacy_updated'];
 
 if (isset($_GET['error']) && is_string($_GET['error']) && in_array($_GET['error'], $allowedErrorKeys, true)) {
     $error = t($_GET['error']);
@@ -190,6 +192,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? null, 
         header('Location: ambassador.php' . $promotionQuery . '&error=member_action_denied');
         exit;
     }
+}
+
+// What the hub shows of the promotion and how one joins it.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? null) === 'update_privacy') {
+    $visibility = is_string($_POST['visibility'] ?? null) ? $_POST['visibility'] : '';
+    $joinPolicy = is_string($_POST['join_policy'] ?? null) ? $_POST['join_policy'] : '';
+    try {
+        $promotionRepository->updatePrivacy($promotionId, is_string($_POST['description'] ?? null) ? $_POST['description'] : '', $visibility, $joinPolicy);
+        $saved = $promotionRepository->getPromotionDetails($promotionId);
+        (new LogRepository())->logPromotionPrivacy((string) $_SESSION['user_id'], $promotionId, (string) $saved['visibility'], (string) $saved['join_policy']);
+        header('Location: ambassador.php' . $promotionQuery . '&success=privacy_updated');
+    } catch (InvalidArgumentException $e) {
+        $key = $e->getMessage() === 'promotion_description_too_long' ? 'promotion_description_too_long' : 'invalid_privacy_settings';
+        header('Location: ambassador.php' . $promotionQuery . '&error=' . $key);
+    }
+    exit;
 }
 
 // Validation or rejection of files
@@ -376,6 +394,26 @@ $members = (new MembershipRepository())->listMembers($promotionId);
                                 </tbody>
                             </table>
                             <small class="text-muted d-block p-2"><?= t('members_help') ?></small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="accordion mb-4" id="privacyAccordion">
+                <div class="accordion-item">
+                    <h2 class="accordion-header">
+                        <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapsePrivacy" aria-expanded="false" aria-controls="collapsePrivacy">
+                            <?= t('promotion_privacy') ?>
+                        </button>
+                    </h2>
+                    <div id="collapsePrivacy" class="accordion-collapse collapse">
+                        <div class="accordion-body">
+                            <form method="POST" id="privacy">
+                                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
+                                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                                <input type="hidden" name="action" value="update_privacy">
+                                <?php $privacyPromotion = $promo; require 'utils/promotion_privacy_fields.php'; ?>
+                                <button type="submit" class="btn btn-success"><?= t('save') ?></button>
+                            </form>
                         </div>
                     </div>
                 </div>

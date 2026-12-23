@@ -1,4 +1,5 @@
 <?php
+use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
@@ -36,8 +37,8 @@ $pageUrl = 'admin_promotion.php?id=' . urlencode($promotionId);
 $promotionName = html_entity_decode((string) $promotion['name'], ENT_QUOTES, 'UTF-8');
 
 // Only known keys reach t(): the translations may contain trusted HTML.
-$successKeys = ['admin_updated', 'admin_member_added', 'admin_member_removed', 'admin_role_changed'];
-$errorKeys = ['admin_record_missing', 'admin_invalid_promotion_name', 'admin_member_other_university', 'admin_member_not_activated',
+$successKeys = ['admin_updated', 'admin_member_added', 'admin_member_removed', 'admin_role_changed', 'privacy_updated'];
+$errorKeys = ['admin_record_missing', 'admin_invalid_promotion_name', 'invalid_privacy_settings', 'promotion_description_too_long', 'admin_member_other_university', 'admin_member_not_activated',
     'admin_already_member', 'admin_member_unknown', 'admin_last_ambassador', 'generic_error'];
 $success = in_array($_GET['success'] ?? null, $successKeys, true) ? t($_GET['success']) : '';
 $error = '';
@@ -65,6 +66,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($action === 'rename') {
             $promotions->renameForAdmin($promotionId, is_string($_POST['name'] ?? null) ? $_POST['name'] : '');
             $result = 'admin_updated';
+        } elseif ($action === 'privacy') {
+            $promotions->updatePrivacy($promotionId, is_string($_POST['description'] ?? null) ? $_POST['description'] : '',
+                is_string($_POST['visibility'] ?? null) ? $_POST['visibility'] : '', is_string($_POST['join_policy'] ?? null) ? $_POST['join_policy'] : '');
+            $saved = $promotions->getPromotionDetails($promotionId);
+            (new LogRepository())->logPromotionPrivacy((string) $_SESSION['user_id'], $promotionId, (string) $saved['visibility'], (string) $saved['join_policy']);
+            $result = 'privacy_updated';
         } elseif ($action === 'delete') {
             $promotions->deleteForAdmin($promotionId);
             header('Location: admin_promotions.php?success=admin_promotion_deleted');
@@ -128,6 +135,16 @@ function adminPromotionPageEscape(string $value): string { return htmlspecialcha
                     <form method="POST" action="<?= adminPromotionPageEscape($pageUrl) ?>">
                         <input type="hidden" name="csrf_token" value="<?= adminPromotionPageEscape($_SESSION['csrf_token']) ?>"><input type="hidden" name="promotion_id" value="<?= adminPromotionPageEscape($promotionId) ?>"><input type="hidden" name="action" value="rename">
                         <input class="form-control mb-2" name="name" maxlength="255" value="<?= adminPromotionPageEscape($promotionName) ?>" required aria-label="<?= t('promotion_name') ?>">
+                        <button type="submit" class="btn btn-secondary w-100"><?= t('save') ?></button>
+                    </form>
+                </div>
+            </div>
+            <div class="card shadow-sm mb-4">
+                <div class="card-header bg-white fw-bold"><?= t('promotion_privacy') ?></div>
+                <div class="card-body">
+                    <form method="POST" action="<?= adminPromotionPageEscape($pageUrl) ?>" id="privacy">
+                        <input type="hidden" name="csrf_token" value="<?= adminPromotionPageEscape($_SESSION['csrf_token']) ?>"><input type="hidden" name="promotion_id" value="<?= adminPromotionPageEscape($promotionId) ?>"><input type="hidden" name="action" value="privacy">
+                        <?php $privacyPromotion = $promotion; require 'utils/promotion_privacy_fields.php'; ?>
                         <button type="submit" class="btn btn-secondary w-100"><?= t('save') ?></button>
                     </form>
                 </div>

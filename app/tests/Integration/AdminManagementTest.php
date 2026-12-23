@@ -182,4 +182,26 @@ final class AdminManagementTest extends TestCase
         $this->assertSame([], (new MembershipRepository($this->db))->listForUser($owner['id']));
         $this->assertSame('student', $this->users->getUserDetails($owner['id'])['role']);
     }
+
+    public function testPrivacySettingsKeepHiddenPromotionsOnInvitation(): void
+    {
+        $promotion = $this->promotion($this->user());
+        $details = fn(): array => $this->promotions->getPromotionDetails($promotion);
+
+        $this->promotions->updatePrivacy($promotion, "  Line one\r\nLine <two> & more  ", 'visible', 'request');
+        $this->assertSame("Line one\nLine <two> & more", $details()['description'], 'stored as plain text');
+        $this->assertSame(['visible', 'request'], [$details()['visibility'], $details()['join_policy']]);
+
+        $this->promotions->updatePrivacy($promotion, '', 'hidden', 'open');
+        $this->assertNull($details()['description']);
+        $this->assertSame(['hidden', 'invite'], [$details()['visibility'], $details()['join_policy']], 'hidden means invitation only');
+
+        $this->assertInvalid('promotion_description_too_long', fn() => $this->promotions->updatePrivacy($promotion, str_repeat('é', 501), 'visible', 'open'));
+        $this->assertInvalid('invalid_privacy_settings', fn() => $this->promotions->updatePrivacy($promotion, '', 'public', 'open'));
+        $this->assertInvalid('invalid_privacy_settings', fn() => $this->promotions->updatePrivacy($promotion, '', 'visible', 'anyone'));
+        $this->assertInvalid('invalid_privacy_settings', fn() => $this->promotions->updatePrivacy($promotion, "bad\x07", 'visible', 'open'));
+        $this->assertInvalid('admin_record_missing', fn() => $this->promotions->updatePrivacy('00000000-0000-0000-0000-000000000000', '', 'visible', 'open'));
+        $this->promotions->updatePrivacy($promotion, str_repeat('é', 500), 'visible', 'open');
+        $this->assertSame(['visible', 'open'], [$details()['visibility'], $details()['join_policy']]);
+    }
 }
