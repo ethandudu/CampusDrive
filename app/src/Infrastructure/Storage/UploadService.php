@@ -23,6 +23,8 @@ final class UploadService
     }
 
     /**
+     * The file is recorded under $displayName, ending with $extension (see FileName).
+     *
      * @return string the new file id
      * @throws InvalidArgumentException when the target folder does not belong to the promotion
      * @throws StorageException when the object could not be stored
@@ -58,7 +60,7 @@ final class UploadService
                     (id, user_id, promotion_id, original_name, file_path, file_type, folder_id, status,
                      storage_backend, processing_status, size_bytes, sha256)
                  VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 's3', 'uploaded', ?, ?)"
-            )->execute([$fileId, $userId, $promotionId, $displayName, $storedName, $mimeType, $folderId, $size, $sha256]);
+            )->execute([$fileId, $userId, $promotionId, FileName::withStoredExtension($displayName, $storedName), $storedName, $mimeType, $folderId, $size, $sha256]);
             $this->queue->enqueue(JobType::Scan, $fileId, ['key' => $key]);
             $this->db->commit();
 

@@ -2,6 +2,7 @@
 use CampusDrive\Infrastructure\Database\FileRepository;
 use CampusDrive\Infrastructure\Security\FileAccessPolicy;
 use CampusDrive\Infrastructure\Storage\ByteRange;
+use CampusDrive\Infrastructure\Storage\FileName;
 use CampusDrive\Infrastructure\Storage\ObjectKey;
 use CampusDrive\Infrastructure\Storage\ObjectNotFoundException;
 use CampusDrive\Infrastructure\Storage\S3FileStorage;
@@ -29,7 +30,7 @@ if ($refusal !== null) {
     die(t($refusal));
 }
 
-$disposition = 'inline; filename="' . basename($file['original_name']) . '"';
+$disposition = FileName::contentDisposition((string) $file['original_name'], (string) $file['file_path']);
 
 // Transition period: files not yet migrated to S3 are still read from the upload directory.
 if (($file['storage_backend'] ?? 's3') === 'local') {

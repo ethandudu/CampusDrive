@@ -4,6 +4,7 @@ namespace CampusDrive\Infrastructure\Database;
 
 use CampusDrive\Infrastructure\Queue\DatabaseJobQueue;
 use CampusDrive\Infrastructure\Queue\JobQueue;
+use CampusDrive\Infrastructure\Storage\FileName;
 use CampusDrive\Infrastructure\Storage\StoredFileRemover;
 use CampusDrive\Infrastructure\Storage\UploadStorage;
 use InvalidArgumentException;
@@ -371,6 +372,7 @@ final class PromotionRepository extends DatabaseRepository
         return $stmt->execute();
     }
 
+    /** Renames an approved file. Its extension stays the one of its real type (see FileName). */
     public function renamePromotionFile(string $file_id, string $promotion_id, string $original_name): bool
     {
         $original_name = trim($original_name);
@@ -379,16 +381,17 @@ final class PromotionRepository extends DatabaseRepository
         }
 
         $fileStmt = $this->connection()->prepare(
-            "SELECT id FROM files WHERE id = ? AND promotion_id = ? AND status = 'approved'"
+            "SELECT file_path FROM files WHERE id = ? AND promotion_id = ? AND status = 'approved'"
         );
         $fileStmt->execute([$file_id, $promotion_id]);
-        if (!$fileStmt->fetch()) {
+        $storedName = $fileStmt->fetchColumn();
+        if ($storedName === false) {
             return false;
         }
 
         $stmt = $this->connection()->prepare(
             "UPDATE files SET original_name = ? WHERE id = ? AND promotion_id = ? AND status = 'approved'"
         );
-        return $stmt->execute([$original_name, $file_id, $promotion_id]);
+        return $stmt->execute([FileName::withStoredExtension($original_name, (string) $storedName), $file_id, $promotion_id]);
     }
 }
