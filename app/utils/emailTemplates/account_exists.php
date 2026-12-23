@@ -21,6 +21,7 @@ function accountExistsEmailTemplate(string $email, string $loginLink): array
 <p>Bonjour,</p>
 <p>Une inscription vient d’être demandée avec l’adresse <strong>{$email}</strong>, mais un compte CampusDrive existe déjà pour cette adresse.</p>
 <p>Si c’était vous, connectez-vous simplement. En cas d’oubli de votre mot de passe, utilisez « Mot de passe oublié » sur la page de connexion.</p>
+<p>Vous avez reçu une invitation à rejoindre une promotion ? Ouvrez de nouveau le lien de l’e-mail d’invitation et connectez-vous : vous pourrez la rejoindre avec votre compte actuel.</p>
 <p style="text-align:center;margin:28px 0;"><a href="{$loginLink}" style="background-color:#0d6efd;color:#ffffff;padding:12px 24px;border-radius:6px;text-decoration:none;display:inline-block;">Se connecter</a></p>
 <p>Si vous n’êtes pas à l’origine de cette demande, vous pouvez ignorer ce message : votre compte n’a pas été modifié.</p>
 HTML;
@@ -30,6 +31,7 @@ HTML;
 <p>Hello,</p>
 <p>Someone just tried to register with <strong>{$email}</strong>, but a CampusDrive account already exists for this address.</p>
 <p>If it was you, simply sign in. If you forgot your password, use "Forgot password" on the sign-in page.</p>
+<p>Did you receive an invitation to join a promotion? Open the link of the invitation email again and sign in: you can join it with your current account.</p>
 <p style="text-align:center;margin:28px 0;"><a href="{$loginLink}" style="background-color:#0d6efd;color:#ffffff;padding:12px 24px;border-radius:6px;text-decoration:none;display:inline-block;">Sign in</a></p>
 <p>If you did not make this request, you can ignore this message: your account has not been changed.</p>
 HTML;
