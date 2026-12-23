@@ -164,10 +164,17 @@ final class MigrationTest extends TestCase
         unset($roles[$ids['admin']]);
         $this->assertSame(['student'], array_values(array_unique($roles)));
 
-        // Kept for one version, for a rollback.
-        $promotionIds = $this->db->query('SELECT id, promotion_id FROM users')->fetchAll(PDO::FETCH_KEY_PAIR);
-        $this->assertSame($ids['B'], $promotionIds[$ids['requester']]);
-        $this->assertNull($promotionIds[$ids['loner']]);
+        // The memberships were copied: the old column and its foreign key are gone.
+        $column = $this->db->query(
+            "SELECT COUNT(*) FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'promotion_id'"
+        )->fetchColumn();
+        $this->assertSame(0, (int) $column);
+        $foreignKeys = $this->db->query(
+            "SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS
+             WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND REFERENCED_TABLE_NAME = 'promotions'"
+        )->fetchColumn();
+        $this->assertSame(0, (int) $foreignKeys);
     }
 
     public function testExistingPromotionsStayHiddenInTheDefaultUniversity(): void

@@ -178,11 +178,20 @@ BEGIN
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         );
 
-        -- The ambassador role moves from users to promotion_members: copy it before removing it.
-        INSERT IGNORE INTO promotion_members (promotion_id, user_id, role)
-        SELECT promotion_id, id, IF(role = 'ambassador', 'ambassador', 'member')
-        FROM users
-        WHERE promotion_id IS NOT NULL;
+        -- The ambassador role moves from users to promotion_members: copy it before removing it. On a run
+        -- interrupted after users.promotion_id was dropped (below), the memberships are already copied.
+        IF EXISTS (
+            SELECT 1
+            FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'users'
+              AND COLUMN_NAME = 'promotion_id'
+        ) THEN
+            INSERT IGNORE INTO promotion_members (promotion_id, user_id, role)
+            SELECT promotion_id, id, IF(role = 'ambassador', 'ambassador', 'member')
+            FROM users
+            WHERE promotion_id IS NOT NULL;
+        END IF;
         -- A promotion left without an ambassador gets its creator as ambassador, if the account still exists.
         -- This also covers a student who requested a promotion from the settings page: the admin approval
         -- did not change their role, so they were copied above as a mere member.
@@ -202,8 +211,32 @@ BEGIN
         WHERE role = 'ambassador';
         ALTER TABLE users
             MODIFY COLUMN role ENUM('admin', 'student') NOT NULL DEFAULT 'student';
-        -- users.promotion_id is kept for one version so that the update can be rolled back; it is no longer
-        -- the source of truth (promotion_members is).
+        -- promotion_members now holds every membership (copied above): users.promotion_id goes, with its
+        -- foreign key (named fk_users_promotion by init.sql, but looked up in case it was created unnamed).
+        IF EXISTS (
+            SELECT 1
+            FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'users'
+              AND COLUMN_NAME = 'promotion_id'
+        ) THEN
+            SET @drop_fk = (
+                SELECT CONCAT('ALTER TABLE users DROP FOREIGN KEY `', k.CONSTRAINT_NAME, '`')
+                FROM information_schema.KEY_COLUMN_USAGE k
+                WHERE k.TABLE_SCHEMA = DATABASE()
+                  AND k.TABLE_NAME = 'users'
+                  AND k.COLUMN_NAME = 'promotion_id'
+                  AND k.REFERENCED_TABLE_NAME = 'promotions'
+                LIMIT 1
+            );
+            IF @drop_fk IS NOT NULL THEN
+                PREPARE drop_fk_stmt FROM @drop_fk;
+                EXECUTE drop_fk_stmt;
+                DEALLOCATE PREPARE drop_fk_stmt;
+            END IF;
+            ALTER TABLE users
+                DROP COLUMN promotion_id;
+        END IF;
 
         -- NULL: the invitation does not expire (all the invitations sent before this version).
         ALTER TABLE invitations

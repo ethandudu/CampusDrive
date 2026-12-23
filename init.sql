@@ -4,7 +4,6 @@ CREATE TABLE users (
     password VARCHAR(255) NOT NULL,
     role ENUM('admin', 'student') NOT NULL DEFAULT 'student',
     language VARCHAR(5) NOT NULL DEFAULT 'fr',
-    promotion_id UUID DEFAULT NULL,
     activation_token VARCHAR(64) UNIQUE DEFAULT NULL,
     totp VARCHAR(32) DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -64,10 +63,6 @@ CREATE TABLE join_requests (
     FOREIGN KEY (promotion_id) REFERENCES promotions(id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
-
-ALTER TABLE users
-    ADD CONSTRAINT fk_users_promotion
-    FOREIGN KEY (promotion_id) REFERENCES promotions(id) ON DELETE SET NULL;
 
 CREATE TABLE invitations (
     id UUID PRIMARY KEY DEFAULT (UUID()),

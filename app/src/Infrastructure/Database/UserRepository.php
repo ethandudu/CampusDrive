@@ -152,7 +152,7 @@ final class UserRepository extends DatabaseRepository
     /**
      * Minimal, always-fresh view of a user used to revalidate an existing session.
      *
-     * @return array{id: string, role: string, promotion_id: ?string, password: string}|null
+     * @return array{id: string, role: string, password: string}|null
      */
     public function getSessionState(string $user_id): ?array
     {
