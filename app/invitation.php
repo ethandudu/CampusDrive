@@ -1,6 +1,7 @@
 <?php
 use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\InvitationRepository;
+use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
@@ -47,15 +48,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // The used invitation and the membership go together: a token can only be used once.
         $connection = DatabaseConnection::getConnection();
         $connection->beginTransaction();
+        $joined = false;
         try {
             $consumed = (new InvitationRepository($connection))->consumeInvitation($token);
             if ($consumed !== null) {
-                (new MembershipRepository($connection))->addMember((string) $consumed['promotion_id'], $userId);
+                $joined = (new MembershipRepository($connection))->addMember((string) $consumed['promotion_id'], $userId);
             }
             $connection->commit();
         } catch (Throwable $e) {
             $connection->rollBack();
             throw $e;
+        }
+        if ($joined) {
+            (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_ADDED, $userId, (string) $consumed['promotion_id'], $userId, MembershipRepository::ROLE_MEMBER);
         }
         if ($consumed !== null) {
             header('Location: student.php?promotion=' . urlencode((string) $consumed['promotion_id']));

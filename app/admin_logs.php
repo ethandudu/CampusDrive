@@ -99,6 +99,7 @@ $hasFilters = $filters['search'] !== '' || $filters['action'] !== '' || $filters
                     <th scope="col"><?= t('action') ?></th>
                     <th scope="col"><?= t('status') ?></th>
                     <th scope="col"><?= t('admin_logs_ip') ?></th>
+                    <th scope="col"><?= t('admin_logs_details') ?></th>
                 </tr></thead>
                 <tbody>
                 <?php foreach ($entries as $entry): ?>
@@ -118,10 +119,11 @@ $hasFilters = $filters['search'] !== '' || $filters['action'] !== '' || $filters
                             <?php endif; ?>
                         </td>
                         <td class="text-nowrap"><?= adminLogEscape((string) $entry['ip_address']) ?></td>
+                        <td class="small"><?= $entry['details'] !== null ? adminLogEscape((string) $entry['details']) : '' ?></td>
                     </tr>
                 <?php endforeach; ?>
                 <?php if (!$entries): ?>
-                    <tr><td colspan="5" class="text-center text-muted py-4"><?= t('admin_logs_none') ?></td></tr>
+                    <tr><td colspan="6" class="text-center text-muted py-4"><?= t('admin_logs_none') ?></td></tr>
                 <?php endif; ?>
                 </tbody>
             </table>

@@ -1,6 +1,7 @@
 <?php
 use CampusDrive\Infrastructure\Database\FileRepository;
 use CampusDrive\Infrastructure\Database\InvitationRepository;
+use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
@@ -168,6 +169,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? null, 
         }
         if ($_POST['action'] === 'remove_member') {
             $memberships->removeMember($promotionId, $memberId, onlyMembers: true);
+            (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_REMOVED, (string) $_SESSION['user_id'], $promotionId, $memberId);
             $promotionName = html_entity_decode((string) ($promotionRepository->getPromotionDetails($promotionId)['name'] ?? ''), ENT_QUOTES, 'UTF-8');
             $mail = membershipRemovedEmailTemplate($promotionName);
             (new Mailer())->sendMail(html_entity_decode((string) $member['email'], ENT_QUOTES, 'UTF-8'), $mail['subject'], $mail['body']);
@@ -178,6 +180,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? null, 
                 throw new InvalidArgumentException('member_action_denied');
             }
             $memberships->setRole($promotionId, $memberId, MembershipRepository::ROLE_AMBASSADOR);
+            (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_ROLE_CHANGED, (string) $_SESSION['user_id'], $promotionId, $memberId, MembershipRepository::ROLE_AMBASSADOR);
             notifyAmbassadorAppointment($promotionId, $memberId, (string) $_SESSION['user_id']);
             $result = 'ambassador_appointed';
         }

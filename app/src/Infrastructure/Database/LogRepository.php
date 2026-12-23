@@ -10,6 +10,9 @@ final class LogRepository extends DatabaseRepository
     public const ACTION_LOGIN = 'login';
     public const ACTION_REGISTER = 'register';
     public const ACTION_LOGS_ACCESS = 'logs_access';
+    public const ACTION_MEMBERSHIP_ADDED = 'membership_added';
+    public const ACTION_MEMBERSHIP_REMOVED = 'membership_removed';
+    public const ACTION_MEMBERSHIP_ROLE_CHANGED = 'membership_role_changed';
 
     public const STATUS_SUCCESS = 'success';
     public const STATUS_FAILURE = 'failure';
@@ -17,12 +20,12 @@ final class LogRepository extends DatabaseRepository
     /**
      * Records an action performed by a user. Logging never interrupts the calling flow.
      */
-    public function log(string $action, bool $success, ?string $userId = null, ?string $userEmail = null): void
+    public function log(string $action, bool $success, ?string $userId = null, ?string $userEmail = null, ?string $details = null): void
     {
         try {
             $email = InputSanitizer::sanitize($userEmail);
             $stmt = $this->connection()->prepare(
-                "INSERT INTO logs (user_id, user_email, action, status, ip_address) VALUES (?, ?, ?, ?, ?)"
+                "INSERT INTO logs (user_id, user_email, action, status, ip_address, details) VALUES (?, ?, ?, ?, ?, ?)"
             );
             $stmt->execute([
                 $userId,
@@ -30,6 +33,7 @@ final class LogRepository extends DatabaseRepository
                 $action,
                 $success ? self::STATUS_SUCCESS : self::STATUS_FAILURE,
                 $this->clientIp(),
+                $details !== null ? mb_substr($details, 0, 500) : null,
             ]);
         } catch (Throwable $e) {
             error_log('CampusDrive: unable to write log entry: ' . $e->getMessage());
@@ -52,7 +56,7 @@ final class LogRepository extends DatabaseRepository
     {
         [$where, $params] = $this->buildFilter($filters);
         $stmt = $this->connection()->prepare(
-            "SELECT l.id, l.user_id, COALESCE(u.email, l.user_email) AS user_email, l.action, l.status, l.ip_address, l.created_at
+            "SELECT l.id, l.user_id, COALESCE(u.email, l.user_email) AS user_email, l.action, l.status, l.ip_address, l.details, l.created_at
              FROM logs l LEFT JOIN users u ON u.id = l.user_id $where ORDER BY l.created_at DESC, l.id DESC LIMIT ?, ?"
         );
         $i = 1;
@@ -88,8 +92,8 @@ final class LogRepository extends DatabaseRepository
         $params = [];
         if (($filters['search'] ?? '') !== '') {
             $like = '%' . addcslashes($filters['search'], '\\%_') . '%';
-            $conditions[] = '(u.email LIKE ? OR l.user_email LIKE ? OR l.ip_address LIKE ? OR l.user_id LIKE ?)';
-            array_push($params, $like, $like, $like, $like);
+            $conditions[] = '(u.email LIKE ? OR l.user_email LIKE ? OR l.ip_address LIKE ? OR l.user_id LIKE ? OR l.details LIKE ?)';
+            array_push($params, $like, $like, $like, $like, $like);
         }
         if (($filters['action'] ?? '') !== '') {
             $conditions[] = 'l.action = ?';
@@ -135,6 +139,29 @@ final class LogRepository extends DatabaseRepository
     public function logFileUpload(bool $success, ?string $userId): void
     {
         $this->log('file_upload', $success, $userId);
+    }
+
+    /**
+     * Records a membership change: $actorId performed it (the account itself when it joins or leaves), on
+     * $targetUserId in $promotionId; $role is the role given, if any. The details keep the promotion's name and
+     * the account's address as they were, so the entry stays readable after a rename or a deletion.
+     */
+    public function logMembership(string $action, ?string $actorId, string $promotionId, string $targetUserId, ?string $role = null): void
+    {
+        try {
+            $stmt = $this->connection()->prepare(
+                'SELECT (SELECT name FROM promotions WHERE id = ?) AS promotion_name, (SELECT email FROM users WHERE id = ?) AS target_email'
+            );
+            $stmt->execute([$promotionId, $targetUserId]);
+            $names = $stmt->fetch(\PDO::FETCH_ASSOC) ?: [];
+        } catch (Throwable) {
+            $names = [];
+        }
+        $plain = static fn(mixed $value): string => html_entity_decode((string) $value, ENT_QUOTES, 'UTF-8');
+        $details = 'promotion: ' . $plain($names['promotion_name'] ?? '') . ' (' . $promotionId . ')'
+            . ' · account: ' . (($names['target_email'] ?? null) !== null ? $plain($names['target_email']) : $targetUserId)
+            . ($role !== null ? ' · role: ' . $role : '');
+        $this->log($action, true, $actorId, null, $details);
     }
 
     public function logInvitationSent(bool $success, ?string $userId, ?string $userEmail): void

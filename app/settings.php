@@ -1,4 +1,5 @@
 <?php
+use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Security\PasswordPolicy;
@@ -122,6 +123,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? null, 
     try {
         if ($_POST['action'] === 'leave_promotion') {
             $memberships->removeMember($promotionId, (string) $user['id']);
+            (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_REMOVED, (string) $user['id'], $promotionId, (string) $user['id']);
             // Without any promotion left, the hub is the user's page: join or request one there.
             header('Location: ' . ($memberships->listForUser((string) $user['id']) ? 'settings.php?success=promotion_left' : 'discover.php?success=promotion_left'));
         } else {
@@ -129,6 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? null, 
                 throw new InvalidArgumentException('membership_missing');
             }
             $memberships->setRole($promotionId, (string) $user['id'], MembershipRepository::ROLE_MEMBER);
+            (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_ROLE_CHANGED, (string) $user['id'], $promotionId, (string) $user['id'], MembershipRepository::ROLE_MEMBER);
             header('Location: settings.php?success=ambassador_stepped_down');
         }
         exit;

@@ -111,6 +111,7 @@ CREATE TABLE logs (
     action VARCHAR(255) NOT NULL,
     status ENUM('success', 'failure') NOT NULL,
     ip_address VARCHAR(45) NOT NULL,
+    details VARCHAR(500) DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 );

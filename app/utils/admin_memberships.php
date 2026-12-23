@@ -1,5 +1,6 @@
 <?php
 
+use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
@@ -13,12 +14,13 @@ require_once __DIR__ . '/emailTemplates/ambassador_role_removed.php';
 /*
  * Administrator operations on memberships, used by admin_promotion.php and admin_users.php: each one changes
  * the membership (MembershipRepository::*ForAdmin, which throw InvalidArgumentException on refusal) and then
- * tells the people concerned by email.
+ * tells the people concerned by email. Each change is logged under the signed-in administrator.
  */
 
 function adminAddMember(string $promotionId, string $userId, string $role): void
 {
     (new MembershipRepository())->addMemberForAdmin($promotionId, $userId, $role);
+    (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_ADDED, adminMembershipActor(), $promotionId, $userId, $role);
     if ($role === MembershipRepository::ROLE_AMBASSADOR) {
         notifyAmbassadorAppointment($promotionId, $userId, null);
         return;
@@ -37,6 +39,7 @@ function adminSetRole(string $promotionId, string $userId, string $role): void
     if ($previous === $role) {
         return;
     }
+    (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_ROLE_CHANGED, adminMembershipActor(), $promotionId, $userId, $role);
     if ($role === MembershipRepository::ROLE_AMBASSADOR) {
         notifyAmbassadorAppointment($promotionId, $userId, null);
     } else {
@@ -47,7 +50,13 @@ function adminSetRole(string $promotionId, string $userId, string $role): void
 function adminRemoveMember(string $promotionId, string $userId): void
 {
     (new MembershipRepository())->removeMemberForAdmin($promotionId, $userId);
+    (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_REMOVED, adminMembershipActor(), $promotionId, $userId);
     adminMembershipMail($userId, membershipRemovedEmailTemplate(adminMembershipPromotionName($promotionId), byAdministrator: true));
+}
+
+function adminMembershipActor(): ?string
+{
+    return isset($_SESSION['user_id']) ? (string) $_SESSION['user_id'] : null;
 }
 
 function adminMembershipPromotionName(string $promotionId): string

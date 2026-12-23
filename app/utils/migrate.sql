@@ -254,6 +254,10 @@ BEGIN
                 DROP COLUMN promotion_id;
         END IF;
 
+        -- What an action concerned, beyond the account that performed it (membership changes).
+        ALTER TABLE logs
+            ADD COLUMN IF NOT EXISTS details VARCHAR(500) DEFAULT NULL AFTER ip_address;
+
         -- NULL: the invitation does not expire (all the invitations sent before this version).
         ALTER TABLE invitations
             ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP NULL DEFAULT NULL AFTER is_used;

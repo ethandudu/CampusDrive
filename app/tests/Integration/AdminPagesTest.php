@@ -48,6 +48,14 @@ final class AdminPagesTest extends TestCase
         }
     }
 
+    /** The membership log entries about a promotion, oldest first: [action, actor id, details]. */
+    private function membershipLogs(string $promotionId): array
+    {
+        $stmt = $this->db->prepare("SELECT action, user_id, details FROM logs WHERE action LIKE 'membership\\_%' AND details LIKE ? ORDER BY id");
+        $stmt->execute(['%(' . $promotionId . ')%']);
+        return array_map(static fn(array $row): array => [$row['action'], $row['user_id'], $row['details']], $stmt->fetchAll());
+    }
+
     private function request(string $path, ?array $post = null): array
     {
         $headers = ['Cookie: ' . $this->cookie];
@@ -698,6 +706,11 @@ final class AdminPagesTest extends TestCase
         $this->assertContains('Location: student.php?promotion=' . urlencode($this->promotionId), $headers);
         $used->execute([$secondToken]);
         $this->assertSame(1, (int) $used->fetchColumn());
+        // One join, logged under the account itself; the second invitation added nothing.
+        $logs = $this->membershipLogs($this->promotionId);
+        $this->assertCount(1, $logs);
+        $this->assertSame(['membership_added', $invitedId], array_slice($logs[0], 0, 2));
+        $this->assertSame('promotion: Invited promotion (' . $this->promotionId . ') · account: ' . $invitedEmail . ' · role: member', $logs[0][2]);
 
         // The return path is a whitelist: no other page, no other site.
         foreach (['https://evil.example/', '//evil.example/', 'admin.php', 'invitation.php?token=' . $token . '&x=1'] as $next) {
@@ -775,6 +788,10 @@ final class AdminPagesTest extends TestCase
         $this->assertSame(1, (int) $files->fetchColumn(), 'the files of a removed member stay in the promotion');
         [, $page] = $this->request($area . '&success=member_removed');
         $this->assertStringContainsString('Le membre a été retiré de la promotion.', $page);
+        // Only the two changes are logged, under the ambassador who made them; refusals are not.
+        $logs = $this->membershipLogs($this->promotionId);
+        $this->assertSame([['membership_role_changed', $ambassadorId], ['membership_removed', $ambassadorId]], array_map(static fn(array $l): array => array_slice($l, 0, 2), $logs));
+        $this->assertStringContainsString('account: ' . $memberEmail . ' · role: ambassador', $logs[0][2]);
     }
 
     public function testUsersLeaveAPromotionOrStepDownButNotAsLastAmbassador(): void
@@ -830,6 +847,11 @@ final class AdminPagesTest extends TestCase
             $this->assertFalse($roleIn($this->promotionId));
             [$headers] = $post('leave_promotion', $this->otherPromotionId);
             $this->assertContains('Location: settings.php?success=promotion_left', $headers);
+            $this->assertSame([['membership_role_changed', $userId], ['membership_removed', $userId]],
+                array_map(static fn(array $l): array => array_slice($l, 0, 2), $this->membershipLogs($this->promotionId)));
+            $this->assertSame([['membership_removed', $userId]],
+                array_map(static fn(array $l): array => array_slice($l, 0, 2), $this->membershipLogs($this->otherPromotionId)));
+            $this->assertSame([], $this->membershipLogs($soloId), 'refused changes are not logged');
 
             // Leaving the last promotion leads to the hub.
             $member->execute([$soloId, $otherAmbassadorId, 'ambassador']);
@@ -845,7 +867,7 @@ final class AdminPagesTest extends TestCase
 
     public function testAdminManagesMembersAndRolesOnThePromotionPage(): void
     {
-        [, $adminEmail] = $this->createUser('admin');
+        [$adminId, $adminEmail] = $this->createUser('admin');
         [$leadId, $leadEmail] = $this->createUser('student');
         [$memberId, $memberEmail] = $this->createUser('student');
         [$inactiveId, $inactiveEmail] = $this->createUser('student');
@@ -914,6 +936,17 @@ final class AdminPagesTest extends TestCase
         [$headers] = $post(['action' => 'remove_member', 'user_id' => $leadId]);
         $this->assertContains('Location: ' . $page . '&success=admin_member_removed', $headers);
         $this->assertFalse($roleOf($leadId));
+
+        // Each change is logged under the administrator, with the account concerned and the role given.
+        $this->assertSame([
+            ['membership_added', $adminId, 'promotion: Managed promotion (' . $this->promotionId . ') · account: ' . $memberEmail . ' · role: member'],
+            ['membership_role_changed', $adminId, 'promotion: Managed promotion (' . $this->promotionId . ') · account: ' . $memberEmail . ' · role: ambassador'],
+            ['membership_role_changed', $adminId, 'promotion: Managed promotion (' . $this->promotionId . ') · account: ' . $leadEmail . ' · role: member'],
+            ['membership_removed', $adminId, 'promotion: Managed promotion (' . $this->promotionId . ') · account: ' . $leadEmail],
+        ], $this->membershipLogs($this->promotionId));
+        [, $logPage] = $this->request('admin_logs.php?q=' . urlencode($this->promotionId));
+        $this->assertSame(4, substr_count($logPage, '<code>membership_'));
+        $this->assertStringContainsString('· account: ' . $leadEmail . '</td>', $logPage);
 
         [$headers] = $post(['action' => 'rename', 'name' => 'Managed renamed']);
         $this->assertContains('Location: ' . $page . '&success=admin_updated', $headers);
