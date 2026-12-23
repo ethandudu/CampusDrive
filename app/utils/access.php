@@ -75,3 +75,12 @@ function promotionAccessRedirect(PromotionAccessDenied $denied): string
         default => 'discover.php?error=promotion_missing',
     };
 }
+
+/**
+ * The page to open after signing in, from a "next" parameter, or null. Only known internal pages are accepted,
+ * so that the login page cannot send anyone to another site: today, the invitation page and its token.
+ */
+function safeReturnPath(mixed $next): ?string
+{
+    return is_string($next) && preg_match('/^invitation\.php\?token=[0-9a-f]{64}$/D', $next) === 1 ? $next : null;
+}

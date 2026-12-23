@@ -13,6 +13,9 @@ $compose = json_decode(file_get_contents(__DIR__ . '/composer.json'), true);
 $appVersion = is_array($compose) ? ($compose['version'] ?? '') : '';
 $message = '';
 $error = '';
+// Where to go after signing in (the invitation page), kept across the form and the error redirections.
+$returnPath = safeReturnPath($_GET['next'] ?? null);
+$nextQuery = $returnPath === null ? '' : 'next=' . urlencode($returnPath);
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -52,7 +55,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (array_key_exists($newLocale, SUPPORTED_LOCALES)) {
             $_SESSION['locale'] = $newLocale;
         }
-        header('Location: login.php');
+        header('Location: login.php' . ($nextQuery === '' ? '' : '?' . $nextQuery));
         exit;
     }
 
@@ -61,7 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($user !== null) {
         if (isset($user['error'])) {
             $logRepository->logLogin(false, null, $_POST['email']);
-            header('Location: login.php?error=' . urlencode($user['error']));
+            header('Location: login.php?error=' . urlencode($user['error']) . ($nextQuery === '' ? '' : '&' . $nextQuery));
             exit;
         }
 
@@ -72,7 +75,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? $user['language']
             : DEFAULT_LOCALE;
 
-        header('Location: ' . userHomePage((string) $user['id'], (string) $user['role']));
+        header('Location: ' . ($returnPath ?? userHomePage((string) $user['id'], (string) $user['role'])));
         exit;
     } else {
         $logRepository->logLogin(false, null, $_POST['email']);
@@ -105,7 +108,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <?php if ($error): ?>
                         <div class="alert alert-danger"><?= htmlspecialchars($error) ?></div>
                     <?php endif; ?>
-                    <form method="post" action="login.php">
+                    <form method="post" action="login.php<?= $nextQuery === '' ? '' : '?' . htmlspecialchars($nextQuery, ENT_QUOTES, 'UTF-8') ?>">
                         <div class="mb-3">
                             <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                             <input type="hidden" name="action" value="change_locale">
@@ -119,7 +122,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             </select>
                         </div>
                     </form>
-                    <form method="POST" action="login.php">
+                    <form method="POST" action="login.php<?= $nextQuery === '' ? '' : '?' . htmlspecialchars($nextQuery, ENT_QUOTES, 'UTF-8') ?>">
                         <div class="mb-3">
                             <label for="email" class="form-label"><?= t('email') ?></label>
                             <input type="email" class="form-control" id="email" name="email" required>

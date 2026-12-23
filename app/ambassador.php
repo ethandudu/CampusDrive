@@ -103,8 +103,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['invite_email'])) {
 
     $invitationRepository->createInvitation($_POST['invite_email'], $promotionId, $token);
     $promotionForInvite = $promotionRepository->getPromotionDetails($promotionId);
-    $registerLink = rtrim(APP_BASE_URL, '/') . '/register.php?token=' . urlencode($token);
-    $invitationEmail = invitationEmailTemplate($promotionForInvite['name'] ?? '', $registerLink);
+    $invitationLink = rtrim(APP_BASE_URL, '/') . '/invitation.php?token=' . urlencode($token);
+    $invitationEmail = invitationEmailTemplate(html_entity_decode((string) ($promotionForInvite['name'] ?? ''), ENT_QUOTES, 'UTF-8'), $invitationLink);
     new Mailer()->sendMail($_POST['invite_email'], $invitationEmail['subject'], $invitationEmail['body']);
     header('Location: ambassador.php' . $promotionQuery . '&success=invitation_sent');
     exit;

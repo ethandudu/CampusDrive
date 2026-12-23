@@ -612,4 +612,86 @@ final class AdminPagesTest extends TestCase
             $this->db->prepare('DELETE FROM universities WHERE id = ?')->execute([$otherUniversity]);
         }
     }
+
+    public function testInvitationPageLetsOnlyTheInvitedAccountJoinWithAButton(): void
+    {
+        [$invitedId, $invitedEmail] = $this->createUser('student');
+        [, $otherEmail] = $this->createUser('student');
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'Invited promotion', 'active', ?)")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
+        $token = bin2hex(random_bytes(32));
+        $secondToken = bin2hex(random_bytes(32));
+        $invite = $this->db->prepare("INSERT INTO invitations (email, promotion_id, token, expires_at) VALUES (?, ?, ?, NOW() + INTERVAL 1 DAY)");
+        $invite->execute([strtoupper($invitedEmail), $this->promotionId, $token]);
+        $invite->execute([$invitedEmail, $this->promotionId, $secondToken]);
+        $isMember = $this->db->prepare('SELECT COUNT(*) FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
+        $used = $this->db->prepare('SELECT is_used FROM invitations WHERE token = ?');
+        $page = 'invitation.php?token=' . $token;
+
+        [, $body] = $this->request('invitation.php?token=' . str_repeat('0', 64));
+        $this->assertStringContainsString('data-state="invalid"', $body);
+
+        // Signed out: sign in (and come back) or create the account.
+        [, $body] = $this->request($page);
+        $this->assertStringContainsString('data-state="signed_out"', $body);
+        $this->assertStringContainsString('Invited promotion', $body);
+        $this->assertStringContainsString('href="login.php?next=' . urlencode($page) . '"', $body);
+        $this->assertStringContainsString('href="register.php?token=' . $token . '"', $body);
+
+        // Another account: refused, even by a direct POST.
+        $this->login($otherEmail);
+        [, $body] = $this->request($page);
+        $this->assertStringContainsString('data-state="other_account"', $body);
+        preg_match('/name="csrf_token" value="([^"]+)"/', $body, $match);
+        $this->request('invitation.php', ['csrf_token' => $match[1], 'token' => $token]);
+        $isMember->execute([$this->promotionId, $invitedId]);
+        $this->assertSame(0, (int) $isMember->fetchColumn());
+
+        // The invited account: the login page brings it back, only to the invitation page.
+        $this->cookie = '';
+        [, $login] = $this->request('login.php?next=' . urlencode($page));
+        $this->assertStringContainsString('action="login.php?next=' . htmlspecialchars(urlencode($page)) . '"', $login);
+        preg_match('/name="csrf_token" value="([^"]+)"/', $login, $match);
+        [$headers] = $this->request('login.php?next=' . urlencode($page), [
+            'csrf_token' => $match[1], 'email' => $invitedEmail, 'password' => 'Password123!', 'action' => 'login',
+        ]);
+        $this->assertContains('Location: ' . $page, $headers);
+        [, $body] = $this->request($page);
+        $this->assertStringContainsString('data-state="can_join"', $body);
+        $isMember->execute([$this->promotionId, $invitedId]);
+        $this->assertSame(0, (int) $isMember->fetchColumn(), 'opening the link joins nothing');
+
+        [$headers] = $this->request('invitation.php', ['csrf_token' => 'wrong', 'token' => $token]);
+        $this->assertStringContainsString('400', $headers[0]);
+        preg_match('/name="csrf_token" value="([^"]+)"/', $body, $match);
+        [$headers] = $this->request('invitation.php', ['csrf_token' => $match[1], 'token' => $token]);
+        $this->assertContains('Location: student.php?promotion=' . urlencode($this->promotionId), $headers);
+        $isMember->execute([$this->promotionId, $invitedId]);
+        $this->assertSame(1, (int) $isMember->fetchColumn());
+        $used->execute([$token]);
+        $this->assertSame(1, (int) $used->fetchColumn());
+        [, $body] = $this->request('invitation.php', ['csrf_token' => $match[1], 'token' => $token]);
+        $this->assertStringContainsString('data-state="invalid"', $body);
+
+        // Already a member: the second invitation opens the promotion and is used up.
+        [, $body] = $this->request('invitation.php?token=' . $secondToken);
+        $this->assertStringContainsString('data-state="already_member"', $body);
+        [$headers] = $this->request('invitation.php', ['csrf_token' => $match[1], 'token' => $secondToken]);
+        $this->assertContains('Location: student.php?promotion=' . urlencode($this->promotionId), $headers);
+        $used->execute([$secondToken]);
+        $this->assertSame(1, (int) $used->fetchColumn());
+
+        // The return path is a whitelist: no other page, no other site.
+        foreach (['https://evil.example/', '//evil.example/', 'admin.php', 'invitation.php?token=' . $token . '&x=1'] as $next) {
+            $this->cookie = '';
+            [, $login] = $this->request('login.php?next=' . urlencode($next));
+            $this->assertStringNotContainsString('next=', $login);
+            preg_match('/name="csrf_token" value="([^"]+)"/', $login, $match);
+            [$headers] = $this->request('login.php?next=' . urlencode($next), [
+                'csrf_token' => $match[1], 'email' => $invitedEmail, 'password' => 'Password123!', 'action' => 'login',
+            ]);
+            $this->assertContains('Location: student.php?promotion=' . urlencode($this->promotionId), $headers);
+        }
+    }
 }
