@@ -477,6 +477,17 @@ final class UserRepository extends DatabaseRepository
         return $encoded !== null && $encoded !== $password && password_verify($encoded, $hash);
     }
 
+    /**
+     * The account of an address, whatever its case, or null.
+     */
+    public function findIdByEmail(string $email): ?string
+    {
+        $stmt = $this->connection()->prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)');
+        $stmt->execute([InputSanitizer::sanitize(trim($email))]);
+        $id = $stmt->fetchColumn();
+        return $id === false ? null : (string) $id;
+    }
+
     public function isEmailRegistered(string $email): bool
     {
         $stmt = $this->connection()->prepare("SELECT COUNT(*) FROM users WHERE email = ?");

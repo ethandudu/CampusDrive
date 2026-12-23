@@ -138,6 +138,26 @@ final class PromotionRepository extends DatabaseRepository
         return $result ? $result['status'] : null;
     }
 
+    /**
+     * A promotion for the administration: its row with university_name, creator_email, member_count,
+     * ambassador_count and file_count.
+     */
+    public function getPromotionOverview(string $promotionId): ?array
+    {
+        $stmt = $this->connection()->prepare(
+            "SELECT p.*, un.name AS university_name, cu.email AS creator_email,
+                    (SELECT COUNT(*) FROM promotion_members m WHERE m.promotion_id = p.id) AS member_count,
+                    (SELECT COUNT(*) FROM promotion_members m WHERE m.promotion_id = p.id AND m.role = 'ambassador') AS ambassador_count,
+                    (SELECT COUNT(*) FROM files f WHERE f.promotion_id = p.id) AS file_count
+             FROM promotions p
+             JOIN universities un ON un.id = p.university_id
+             LEFT JOIN users cu ON cu.id = p.created_by
+             WHERE p.id = ?"
+        );
+        $stmt->execute([$promotionId]);
+        return $stmt->fetch() ?: null;
+    }
+
     public function getPromotionDetails(string $promotion_id): ?array
     {
         $stmt = $this->connection()->prepare("SELECT * FROM promotions WHERE id = ?");

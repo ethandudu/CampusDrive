@@ -16,12 +16,13 @@ if (empty($_SESSION['csrf_token'])) {
 }
 $promotions = new PromotionRepository();
 $users = new UserRepository();
-$error = '';
 $search = isset($_GET['q']) && is_string($_GET['q']) ? trim($_GET['q']) : '';
 $searchQuery = $search !== '' ? '?q=' . urlencode($search) : '';
 $successKeys = ['admin_updated', 'admin_promotion_deleted'];
 $success = isset($_GET['success']) && is_string($_GET['success']) && in_array($_GET['success'], $successKeys, true)
     ? t($_GET['success']) : '';
+// Set by admin_promotion.php when the promotion does not exist.
+$error = ($_GET['error'] ?? '') === 'admin_record_missing' ? t('admin_record_missing') : '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
@@ -139,6 +140,7 @@ function adminPromotionEscape(string $value): string { return htmlspecialchars($
                     <td><?= adminPromotionEscape(t($promotion['status'])) ?></td>
                     <td><?= $ambassadors ? adminPromotionEscape(implode(', ', array_map(static fn(array $u): string => html_entity_decode($u['email'], ENT_QUOTES, 'UTF-8'), $ambassadors))) : t('admin_no_ambassadors') ?></td>
                     <td><div class="d-flex flex-wrap gap-2">
+                        <a class="btn btn-primary btn-sm" href="admin_promotion.php?id=<?= adminPromotionEscape(urlencode((string) $promotion['id'])) ?>"><?= t('admin_promotion_open') ?></a>
                         <a class="btn btn-outline-secondary btn-sm" href="admin_users.php?promotion=<?= adminPromotionEscape(urlencode((string) $promotion['id'])) ?>"><?= t('admin_view_users') ?></a>
                         <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#rename-modal-<?= $id ?>"><?= t('admin_rename_promotion') ?></button>
                         <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#ambassador-modal-<?= $id ?>"><?= t('admin_replace_ambassador') ?></button>

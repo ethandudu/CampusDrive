@@ -825,4 +825,85 @@ final class AdminPagesTest extends TestCase
             $this->db->prepare('DELETE FROM promotions WHERE id = ?')->execute([$soloId]);
         }
     }
+
+    public function testAdminManagesMembersAndRolesOnThePromotionPage(): void
+    {
+        [, $adminEmail] = $this->createUser('admin');
+        [$leadId, $leadEmail] = $this->createUser('student');
+        [$memberId, $memberEmail] = $this->createUser('student');
+        [$inactiveId, $inactiveEmail] = $this->createUser('student');
+        $this->db->prepare('UPDATE users SET activation_token = ? WHERE id = ?')->execute([bin2hex(random_bytes(8)), $inactiveId]);
+        $outsiderId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $outsiderEmail = 'outsider_' . bin2hex(random_bytes(6)) . '@unknown-university.test';
+        $this->db->prepare("INSERT INTO users (id, email, password, role) VALUES (?, ?, 'x', 'student')")->execute([$outsiderId, $outsiderEmail]);
+        $this->userIds[] = $outsiderId;
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id, created_by) VALUES (?, 'Managed promotion', 'active', ?, ?)")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db), $leadId]);
+        $this->db->prepare("INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, 'ambassador')")->execute([$this->promotionId, $leadId]);
+        $role = $this->db->prepare('SELECT role FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
+        $roleOf = function (string $userId) use ($role) {
+            $role->execute([$this->promotionId, $userId]);
+            return $role->fetchColumn();
+        };
+        $page = 'admin_promotion.php?id=' . $this->promotionId;
+
+        $this->login($leadEmail);
+        [$headers] = $this->request($page);
+        $this->assertContains('Location: login.php', $headers);
+
+        $this->cookie = '';
+        $this->login($adminEmail);
+        [$headers] = $this->request('admin_promotion.php?id=00000000-0000-0000-0000-000000000000');
+        $this->assertContains('Location: admin_promotions.php?error=admin_record_missing', $headers);
+        [, $list] = $this->request('admin_promotions.php?q=Managed');
+        $this->assertStringContainsString('href="admin_promotion.php?id=' . $this->promotionId . '"', $list);
+        [, $body] = $this->request($page);
+        $this->assertStringContainsString('Test university example.com', $body);
+        $this->assertStringContainsString($leadEmail, $body);
+        preg_match('/name="csrf_token" value="([^"]+)"/', $body, $match);
+        $post = fn(array $fields): array => $this->request($page, ['csrf_token' => $match[1], 'promotion_id' => $this->promotionId] + $fields);
+
+        [$headers] = $this->request($page, ['csrf_token' => 'wrong', 'promotion_id' => $this->promotionId, 'action' => 'delete']);
+        $this->assertStringContainsString('400', $headers[0]);
+
+        // Adding: existing accounts of the promotion's university only; an ambassador must be activated.
+        foreach ([
+            [['email' => 'nobody_' . bin2hex(random_bytes(4)) . '@example.com', 'role' => 'member'], 'Aucun compte n’existe pour cette adresse.'],
+            [['email' => $outsiderEmail, 'role' => 'member'], 'n’appartient pas à l’université de la promotion'],
+            [['email' => $inactiveEmail, 'role' => 'ambassador'], 'il ne peut pas être ambassadeur'],
+            [['email' => $leadEmail, 'role' => 'member'], 'déjà membre de la promotion'],
+        ] as [$fields, $message]) {
+            [, $body] = $post(['action' => 'add_member'] + $fields);
+            $this->assertStringContainsString($message, $body);
+        }
+        $this->assertFalse($roleOf($outsiderId));
+        $this->assertFalse($roleOf($inactiveId));
+        [$headers] = $post(['action' => 'add_member', 'email' => strtoupper($memberEmail), 'role' => 'member']);
+        $this->assertContains('Location: ' . $page . '&success=admin_member_added', $headers);
+        $this->assertSame('member', $roleOf($memberId));
+
+        // Roles: the admin can take the role away, but the active promotion keeps an ambassador.
+        [, $body] = $post(['action' => 'set_role', 'user_id' => $leadId, 'role' => 'member']);
+        $this->assertStringContainsString('dernier ambassadeur d’une promotion active', $body);
+        [, $body] = $post(['action' => 'remove_member', 'user_id' => $leadId]);
+        $this->assertStringContainsString('dernier ambassadeur d’une promotion active', $body);
+        [$headers] = $post(['action' => 'set_role', 'user_id' => $memberId, 'role' => 'ambassador']);
+        $this->assertContains('Location: ' . $page . '&success=admin_role_changed', $headers);
+        [$headers] = $post(['action' => 'set_role', 'user_id' => $leadId, 'role' => 'member']);
+        $this->assertContains('Location: ' . $page . '&success=admin_role_changed', $headers);
+        $this->assertSame('member', $roleOf($leadId));
+        $this->assertSame('ambassador', $roleOf($memberId));
+        [$headers] = $post(['action' => 'remove_member', 'user_id' => $leadId]);
+        $this->assertContains('Location: ' . $page . '&success=admin_member_removed', $headers);
+        $this->assertFalse($roleOf($leadId));
+
+        [$headers] = $post(['action' => 'rename', 'name' => 'Managed renamed']);
+        $this->assertContains('Location: ' . $page . '&success=admin_updated', $headers);
+        [, $body] = $this->request($page);
+        $this->assertStringContainsString('Managed renamed', $body);
+        [$headers] = $post(['action' => 'delete']);
+        $this->assertContains('Location: admin_promotions.php?success=admin_promotion_deleted', $headers);
+        $this->assertSame(0, (int) $this->db->query("SELECT COUNT(*) FROM promotions WHERE id = '{$this->promotionId}'")->fetchColumn());
+    }
 }
