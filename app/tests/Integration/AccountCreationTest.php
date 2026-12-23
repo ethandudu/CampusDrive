@@ -76,10 +76,37 @@ final class AccountCreationTest extends TestCase
 
         $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', (string) $created['activation_token']);
         $this->assertSame('account_not_activated', $this->users->loginUser($email, 'Secret123!')['error'] ?? null);
-        $this->assertTrue($this->users->activateUser($created['activation_token']));
+        $this->assertTrue($this->users->activateUser($created['activation_token'], 'Secret123!'));
         $user = $this->users->loginUser($email, 'Secret123!')[0];
         $this->assertSame($created['id'], $user['id']);
         $this->assertSame('student', $user['role']);
+    }
+
+    public function testAnActivationLinkIsUselessWithoutThePassword(): void
+    {
+        $email = $this->email();
+        $token = (string) $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT))['activation_token'];
+
+        $this->assertTrue($this->users->isActivationPending($token));
+        $this->assertFalse($this->users->activateUser($token, 'Another123!'));
+        $this->assertFalse($this->users->activateUser(str_repeat('0', 32), 'Secret123!'));
+        $this->assertSame('account_not_activated', $this->users->loginUser($email, 'Secret123!')['error'] ?? null);
+
+        $this->assertTrue($this->users->activateUser($token, 'Secret123!'));
+        $this->assertFalse($this->users->isActivationPending($token));
+        $this->assertFalse($this->users->activateUser($token, 'Secret123!'));
+    }
+
+    public function testAPasswordResetActivatesTheAccountForTheOwnerOfTheAddress(): void
+    {
+        $email = $this->email();
+        $token = (string) $this->users->createUser($email, password_hash('Squatter123!', PASSWORD_DEFAULT))['activation_token'];
+        $this->users->createPasswordResetToken($email, hash('sha256', $token), time() + 3600);
+
+        $this->assertTrue($this->users->resetPasswordWithToken(hash('sha256', $token), 'Secret123!'));
+        $this->assertFalse($this->users->isActivationPending($token));
+        $this->assertNull($this->users->loginUser($email, 'Squatter123!'));
+        $this->assertSame('student', $this->users->loginUser($email, 'Secret123!')[0]['role']);
     }
 
     public function testAnAdministratorIsCreatedReadyToSignIn(): void

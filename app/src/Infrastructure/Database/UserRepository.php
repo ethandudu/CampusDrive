@@ -218,10 +218,32 @@ final class UserRepository extends DatabaseRepository
         return $stmt->execute([$language, $userId]);
     }
 
-    public function activateUser(string $activationToken): bool
+    /** Whether an account waits for its activation with this token. */
+    public function isActivationPending(string $activationToken): bool
     {
-        $stmt = $this->connection()->prepare("UPDATE users SET activation_token = NULL WHERE activation_token = ?");
-        return $stmt->execute([InputSanitizer::sanitize($activationToken)]);
+        $stmt = $this->connection()->prepare('SELECT 1 FROM users WHERE activation_token = ?');
+        $stmt->execute([$activationToken]);
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
+     * Activates the account of an activation link. The link proves the address, the password proves that the
+     * person opening it is the one who registered: without it, anyone could register someone else's address
+     * and wait for the link to be opened.
+     *
+     * @return bool false if the token is unknown or the password is not the account's
+     */
+    public function activateUser(string $activationToken, string $password): bool
+    {
+        $stmt = $this->connection()->prepare('SELECT id FROM users WHERE activation_token = ?');
+        $stmt->execute([$activationToken]);
+        $userId = $stmt->fetchColumn();
+        if ($userId === false || !$this->verifyPassword((string) $userId, $password)) {
+            return false;
+        }
+        $stmt = $this->connection()->prepare('UPDATE users SET activation_token = NULL WHERE id = ? AND activation_token = ?');
+        $stmt->execute([$userId, $activationToken]);
+        return $stmt->rowCount() === 1;
     }
 
     public function loginUser(string $email, string $password): ?array
@@ -322,6 +344,10 @@ final class UserRepository extends DatabaseRepository
         return (string) $user['email'];
     }
 
+    /**
+     * Sets a new password from a reset link. The link proves the address, so an account still waiting for its
+     * activation is activated too: whoever registered it with another password loses it.
+     */
     public function resetPasswordWithToken(string $tokenHash, string $newPassword, ?string &$resetUserId = null): bool
     {
         $connection = $this->connection();
@@ -350,6 +376,7 @@ final class UserRepository extends DatabaseRepository
             }
 
             $this->storePasswordHash((string) $userId, password_hash($newPassword, PASSWORD_DEFAULT));
+            $connection->prepare('UPDATE users SET activation_token = NULL WHERE id = ?')->execute([$userId]);
             $deleteOthers = $connection->prepare('DELETE FROM password_reset_tokens WHERE user_id = ?');
             $deleteOthers->execute([$userId]);
             $connection->commit();

@@ -108,7 +108,7 @@ final class DatabaseIntegrationTest extends TestCase
     {
         $email = 'ambassador_' . bin2hex(random_bytes(4)) . '@example.com';
         $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT));
-        $this->assertTrue($this->users->activateUser($created['activation_token']));
+        $this->assertTrue($this->users->activateUser($created['activation_token'], 'Secret123!'));
         $user = $this->users->loginUser($email, 'Secret123!');
 
         $_SESSION['user_id'] = $user[0]['id'];
@@ -202,7 +202,7 @@ final class DatabaseIntegrationTest extends TestCase
     {
         $email = 'folderowner_' . bin2hex(random_bytes(4)) . '@example.com';
         $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT));
-        $this->assertTrue($this->users->activateUser($created['activation_token']));
+        $this->assertTrue($this->users->activateUser($created['activation_token'], 'Secret123!'));
         $user = $this->users->loginUser($email, 'Secret123!');
         $_SESSION['user_id'] = $user[0]['id'];
 
