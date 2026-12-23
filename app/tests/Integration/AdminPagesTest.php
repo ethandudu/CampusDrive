@@ -121,7 +121,7 @@ final class AdminPagesTest extends TestCase
         }
         $this->cookie = '';
         $this->login($adminEmail);
-        foreach (['admin_users.php', 'admin_promotions.php'] as $page) {
+        foreach (['admin_users.php', 'admin_promotion.php?id=' . $this->promotionId] as $page) {
             [$headers] = $this->request($page, ['action' => 'delete', 'user_id' => $studentId, 'promotion_id' => $this->promotionId]);
             $this->assertStringContainsString('400', $headers[0]);
         }
@@ -154,10 +154,17 @@ final class AdminPagesTest extends TestCase
         $this->assertStringContainsString('<table', $promotionPage);
         $this->assertStringContainsString('name="q"', $promotionPage);
         $this->assertStringContainsString('href="admin_users.php?promotion=' . $this->promotionId . '"', $promotionPage);
-        foreach (['rename', 'ambassador', 'delete'] as $action) {
-            $this->assertStringContainsString('data-bs-target="#' . $action . '-modal-' . $this->promotionId . '"', $promotionPage);
-            $this->assertStringContainsString('id="' . $action . '-modal-' . $this->promotionId . '"', $promotionPage);
-        }
+        $this->assertStringContainsString('href="admin_promotion.php?id=' . $this->promotionId . '"', $promotionPage);
+        $this->assertStringContainsString('Test university example.com', $promotionPage);
+        $this->assertStringNotContainsString('modal', $promotionPage);
+        // Active promotions without an ambassador are flagged; the filters narrow the list.
+        $this->assertSame(2, substr_count($promotionPage, 'data-warning="no-ambassador"'));
+        [, $filteredPromotions] = $this->request('admin_promotions.php?q=HTTP+test&status=pending');
+        $this->assertStringNotContainsString('href="admin_promotion.php?id=' . $this->promotionId . '"', $filteredPromotions);
+        [, $filteredPromotions] = $this->request('admin_promotions.php?q=HTTP+test&university=' . TestUniversity::forDomain($this->db));
+        $this->assertSame(2, substr_count($filteredPromotions, 'href="admin_promotion.php?id='));
+        [, $filteredPromotions] = $this->request('admin_promotions.php?q=Test+university+example.com&university=00000000-0000-0000-0000-000000000000');
+        $this->assertStringContainsString('Aucun résultat', $filteredPromotions);
         [, $members] = $this->request('admin_users.php?promotion=' . $this->promotionId);
         $this->assertStringContainsString($studentEmail, $members);
         $this->assertStringNotContainsString($otherEmail, $members);
@@ -179,8 +186,8 @@ final class AdminPagesTest extends TestCase
         $this->assertStringContainsString('Vous ne pouvez pas supprimer votre propre compte ici.', $body);
 
         // The other student becomes the ambassador of their promotion, which then keeps them.
-        [$headers] = $this->request('admin_promotions.php', ['csrf_token' => $csrf, 'action' => 'ambassador', 'promotion_id' => $this->otherPromotionId, 'old_user_id' => '', 'new_user_id' => $otherId]);
-        $this->assertContains('Location: admin_promotions.php?success=admin_updated', $headers);
+        [$headers] = $this->request('admin_promotion.php?id=' . $this->otherPromotionId, ['csrf_token' => $csrf, 'action' => 'set_role', 'promotion_id' => $this->otherPromotionId, 'user_id' => $otherId, 'role' => 'ambassador']);
+        $this->assertContains('Location: admin_promotion.php?id=' . $this->otherPromotionId . '&success=admin_role_changed', $headers);
         $role = $this->db->prepare('SELECT role FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
         $role->execute([$this->otherPromotionId, $otherId]);
         $this->assertSame('ambassador', $role->fetchColumn());
@@ -196,15 +203,11 @@ final class AdminPagesTest extends TestCase
         $this->assertSame('ambassador', $role->fetchColumn());
         [, $body] = $this->request('admin_users.php', ['csrf_token' => $csrf, 'action' => 'reset', 'user_id' => $studentId]);
         $this->assertStringContainsString('Impossible d’envoyer le message.', $body);
-        [$headers] = $this->request('admin_promotions.php?q=HTTP+test', ['csrf_token' => $csrf, 'action' => 'rename', 'promotion_id' => $this->promotionId, 'name' => 'HTTP renamed']);
-        $this->assertContains('Location: admin_promotions.php?success=admin_updated&q=HTTP+test', $headers);
+        // The list no longer changes anything: renaming and deleting are on the promotion's page.
+        $this->request('admin_promotions.php', ['csrf_token' => $csrf, 'action' => 'delete', 'promotion_id' => $this->promotionId]);
         $stmt = $this->db->prepare('SELECT name FROM promotions WHERE id = ?');
         $stmt->execute([$this->promotionId]);
-        $this->assertSame('HTTP renamed', $stmt->fetchColumn());
-        [$headers] = $this->request('admin_promotions.php', ['csrf_token' => $csrf, 'action' => 'delete', 'promotion_id' => $this->promotionId]);
-        $this->assertContains('Location: admin_promotions.php?success=admin_promotion_deleted', $headers);
-        $stmt->execute([$this->promotionId]);
-        $this->assertFalse($stmt->fetchColumn());
+        $this->assertSame('HTTP test', $stmt->fetchColumn());
     }
 
     public function testGlobalAnnouncementSettingsAndStudentDisplay(): void

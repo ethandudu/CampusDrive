@@ -114,7 +114,7 @@ final class AdminManagementTest extends TestCase
         $this->assertInvalid('admin_record_missing', fn() => $this->users->updateEmail('missing', $newEmail));
     }
 
-    public function testAmbassadorMovesAndReplacementsRespectMembership(): void
+    public function testAmbassadorMovesRespectMembership(): void
     {
         $old = $this->user();
         $promotion = $this->promotion($old);
@@ -125,13 +125,8 @@ final class AdminManagementTest extends TestCase
 
         $this->assertInvalid('admin_confirm_ambassador_move', fn() => $this->users->updatePromotionForAdmin($old['id'], null, false));
         $this->assertInvalid('admin_record_missing', fn() => $this->users->updatePromotionForAdmin($student['id'], 'missing', false));
-        $this->assertInvalid('admin_invalid_ambassador', fn() => $this->promotions->replaceAmbassador($promotion, $old['id'], $outsider['id']));
-        $this->assertInvalid('admin_invalid_ambassador', fn() => $this->promotions->replaceAmbassador($promotion, $student['id'], $outsider['id']));
-
-        $this->promotions->replaceAmbassador($promotion, $old['id'], $student['id']);
-        $this->assertSame('member', $memberships->getRole($promotion, $old['id']));
-        $this->assertSame('ambassador', $memberships->getRole($promotion, $student['id']));
-        $this->assertSame('ambassador', $memberships->getRole($promotion, $other['id']));
+        $memberships->setRoleForAdmin($promotion, $old['id'], MembershipRepository::ROLE_MEMBER);
+        $memberships->setRoleForAdmin($promotion, $student['id'], MembershipRepository::ROLE_AMBASSADOR);
         $this->assertSame('student', $this->users->getUserDetails($student['id'])['role'], 'the account role does not change');
 
         // Moving a member: they leave every other promotion and join the new one as a member.
