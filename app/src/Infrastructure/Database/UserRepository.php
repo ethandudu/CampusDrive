@@ -41,6 +41,27 @@ final class UserRepository extends DatabaseRepository
         return ['id' => $id, 'activation_token' => $activationToken];
     }
 
+    /**
+     * Creates an administrator (scripts/create-admin.php). The address counts as verified.
+     *
+     * @return string the account's id
+     * @throws InvalidArgumentException if the address is invalid or already registered
+     */
+    public function createAdmin(string $email, string $passwordHash): string
+    {
+        $connection = $this->connection();
+        $connection->beginTransaction();
+        try {
+            $id = $this->createUser($email, $passwordHash, emailVerified: true)['id'];
+            $connection->prepare("UPDATE users SET role = 'admin' WHERE id = ?")->execute([$id]);
+            $connection->commit();
+            return $id;
+        } catch (\Throwable $e) {
+            $connection->rollBack();
+            throw $e;
+        }
+    }
+
     public function deleteUser(string $user_id): bool
     {
         $stmt = $this->connection()->prepare("DELETE FROM users WHERE id = ?");

@@ -142,5 +142,4 @@ CREATE TABLE settings (
 INSERT INTO settings (setting_key, value)
 VALUES ('db_version', '3'), ('announcement_text', 'Bienvenue sur CampusDrive !'), ('announcement_enabled', 'false');
 
-INSERT INTO users (email, password, role)
-VALUES ('admin@campusdrive.fr', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'admin');
+-- No account is created here: add the first administrator with app/scripts/create-admin.php.

@@ -82,6 +82,19 @@ final class AccountCreationTest extends TestCase
         $this->assertSame('student', $user['role']);
     }
 
+    public function testAnAdministratorIsCreatedReadyToSignIn(): void
+    {
+        $email = $this->email();
+        $id = $this->users->createAdmin($email, password_hash('Secret123!', PASSWORD_DEFAULT));
+
+        $user = $this->users->loginUser($email, 'Secret123!')[0];
+        $this->assertSame($id, $user['id']);
+        $this->assertSame('admin', $user['role']);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->users->createAdmin($email, password_hash('Secret123!', PASSWORD_DEFAULT));
+    }
+
     public function testAVerifiedAccountCanSignInAtOnce(): void
     {
         $email = $this->email();
