@@ -27,6 +27,7 @@ if (PHP_SAPI !== 'cli') {
 require_once __DIR__ . '/../utils/db.php';
 require_once __DIR__ . '/../utils/mail.php';
 require_once __DIR__ . '/../utils/emailTemplates/file_infected.php';
+require_once __DIR__ . '/../utils/emailTemplates/inactive_account_warning.php';
 
 $options = getopt('', ['max-jobs::', 'max-seconds::']);
 $maxJobs = max(1, (int) ($options['max-jobs'] ?? 500));
@@ -53,7 +54,11 @@ $notify = static function (array $file, string $verdict) use ($db): void {
 $handlers = [
     new ScanJobHandler($db, $storage, ClamAvScanner::fromEnvironment(), $notify),
     new DeleteObjectJobHandler($storage),
-    new CleanupJobHandler($db, $storage, $queue, retention: new RetentionRepository($db)),
+    new CleanupJobHandler($db, $storage, $queue, retention: new RetentionRepository($db),
+        warnInactiveAccount: static function (string $email, string $deletionDate): void {
+            $mail = inactiveAccountWarningEmailTemplate($deletionDate, rtrim(APP_BASE_URL, '/') . '/login.php');
+            (new Mailer())->sendMail(html_entity_decode($email, ENT_QUOTES, 'UTF-8'), $mail['subject'], $mail['body']);
+        }),
 ];
 
 if (!$queue->isScheduled(JobType::Cleanup, 6)) {

@@ -84,11 +84,12 @@ final class UserRepository extends DatabaseRepository
 
     /**
      * Run inside the deletion's transaction: locks the ambassador rows of the user's promotions, refuses
-     * if the user is the last ambassador of an active one, and deletes the pending ones they alone lead.
+     * if the user is the last ambassador of an active one (unless $evenLast), and deletes the pending ones
+     * they alone lead.
      *
      * @throws InvalidArgumentException 'last_ambassador'
      */
-    private function releaseAmbassadorships(string $userId): void
+    private function releaseAmbassadorships(string $userId, bool $evenLast = false): void
     {
         $connection = $this->connection();
         $stmt = $connection->prepare(
@@ -111,6 +112,9 @@ final class UserRepository extends DatabaseRepository
                 continue;
             }
             if ($status[$promotionId] !== 'pending') {
+                if ($evenLast) {
+                    continue;
+                }
                 throw new InvalidArgumentException('last_ambassador');
             }
             $orphanedRequests[] = $promotionId;
@@ -161,10 +165,26 @@ final class UserRepository extends DatabaseRepository
         return $stmt->fetch() ?: null;
     }
 
-    /** Records a successful sign-in: the account's inactivity counts from now. */
+    /** Records a successful sign-in: the account's inactivity counts from now, and any warning is void. */
     public function recordLogin(string $userId): void
     {
-        $this->connection()->prepare('UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$userId]);
+        $this->connection()->prepare('UPDATE users SET last_login_at = CURRENT_TIMESTAMP, inactivity_warned_at = NULL WHERE id = ?')
+            ->execute([$userId]);
+    }
+
+    /**
+     * Deletes an account for inactivity (RetentionRepository). Unlike deleteAccount(), the last ambassador
+     * of an active promotion is deleted too: the promotion is left without one, for an administrator to
+     * appoint another. The pending promotion requests they alone lead are deleted.
+     */
+    public function deleteInactiveAccount(string $userId): bool
+    {
+        $stmt = $this->connection()->prepare("DELETE FROM users WHERE id = ? AND role <> 'admin'");
+        return $this->preserveLogEmails($userId, function () use ($stmt, $userId): bool {
+            $this->releaseAmbassadorships($userId, evenLast: true);
+            $stmt->execute([$userId]);
+            return $stmt->rowCount() === 1;
+        });
     }
 
     public function updateUserLanguage(string $userId, string $language): bool

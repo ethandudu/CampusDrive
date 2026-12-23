@@ -7,6 +7,7 @@ CREATE TABLE users (
     activation_token VARCHAR(64) UNIQUE DEFAULT NULL,
     totp VARCHAR(32) DEFAULT NULL,
     last_login_at TIMESTAMP NULL DEFAULT NULL,
+    inactivity_warned_at TIMESTAMP NULL DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

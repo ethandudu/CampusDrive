@@ -259,7 +259,9 @@ BEGIN
         -- Last successful sign-in: an account inactive for 12 months is deleted. The accounts that exist
         -- before this version count their 12 months from the migration.
         ALTER TABLE users
-            ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP NULL DEFAULT NULL AFTER totp;
+            ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP NULL DEFAULT NULL AFTER totp,
+            -- When the account was told it will be deleted for inactivity (cleared by a sign-in).
+            ADD COLUMN IF NOT EXISTS inactivity_warned_at TIMESTAMP NULL DEFAULT NULL AFTER last_login_at;
         UPDATE users
         SET last_login_at = CURRENT_TIMESTAMP
         WHERE last_login_at IS NULL;

@@ -16,6 +16,13 @@ final class RetentionRepository extends DatabaseRepository
     /** Join requests accepted or declined this long ago (longer than the waiting time after a refusal). */
     public const JOIN_REQUEST_DAYS = 90;
     private const BATCH = 10000;
+    /** An account without a sign-in for this long is deleted (never an administrator). */
+    public const INACTIVE_ACCOUNT_MONTHS = 12;
+    /** The account is warned by email this long before; signing in keeps it. */
+    public const INACTIVITY_WARNING_DAYS = 30;
+    /** An account that never activated its address is deleted this long after its creation, without warning. */
+    public const UNACTIVATED_ACCOUNT_DAYS = 30;
+    private const ACCOUNT_BATCH = 200;
 
     /** @return array{logs: int, invitations: int, join_requests: int} the rows deleted */
     public function purge(): array
@@ -32,6 +39,57 @@ final class RetentionRepository extends DatabaseRepository
                     AND decided_at < NOW() - INTERVAL " . self::JOIN_REQUEST_DAYS . ' DAY'
             ),
         ];
+    }
+
+    /**
+     * Warns the accounts INACTIVITY_WARNING_DAYS away from deletion, then deletes the inactive ones and the
+     * never-activated ones. An inactive account is only deleted INACTIVITY_WARNING_DAYS after its warning,
+     * even if the worker did not run for a while: the person always has that time to sign in. Inactivity
+     * counts from the last sign-in, or from the creation for an account that never signed in.
+     *
+     * @param callable(string $email, string $deletionDate): void $warn sends the warning (email as stored)
+     * @return array{warned: int, deleted: int}
+     */
+    public function purgeInactiveAccounts(callable $warn): array
+    {
+        $connection = $this->connection();
+        $lastActivity = 'COALESCE(last_login_at, created_at)';
+        $candidates = $connection->query(
+            "SELECT id, email FROM users
+             WHERE role <> 'admin' AND activation_token IS NULL AND inactivity_warned_at IS NULL
+               AND $lastActivity < NOW() - INTERVAL " . self::INACTIVE_ACCOUNT_MONTHS . ' MONTH + INTERVAL ' . self::INACTIVITY_WARNING_DAYS . ' DAY
+             LIMIT ' . self::ACCOUNT_BATCH
+        )->fetchAll();
+        // Mark before sending, one account at a time: a second worker never sends the same warning twice.
+        $claim = $connection->prepare('UPDATE users SET inactivity_warned_at = CURRENT_TIMESTAMP WHERE id = ? AND inactivity_warned_at IS NULL');
+        $warned = 0;
+        foreach ($candidates as $account) {
+            $claim->execute([$account['id']]);
+            if ($claim->rowCount() === 1) {
+                $warn((string) $account['email'], date('Y-m-d', time() + self::INACTIVITY_WARNING_DAYS * 86400));
+                $warned++;
+            }
+        }
+
+        $expired = $connection->query(
+            "SELECT id FROM users
+             WHERE role <> 'admin' AND (
+                   (activation_token IS NULL AND $lastActivity < NOW() - INTERVAL " . self::INACTIVE_ACCOUNT_MONTHS . ' MONTH
+                    AND inactivity_warned_at <= NOW() - INTERVAL ' . self::INACTIVITY_WARNING_DAYS . ' DAY)
+                OR (activation_token IS NOT NULL AND created_at < NOW() - INTERVAL ' . self::UNACTIVATED_ACCOUNT_DAYS . ' DAY))
+             LIMIT ' . self::ACCOUNT_BATCH
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $users = new UserRepository($connection);
+        $logs = new LogRepository($connection);
+        $deleted = 0;
+        foreach ($expired as $userId) {
+            $email = $users->getUserDetails((string) $userId)['email'] ?? null;
+            if ($users->deleteInactiveAccount((string) $userId)) {
+                $logs->log('account_deleted_inactive', true, null, $email !== null ? html_entity_decode((string) $email, ENT_QUOTES, 'UTF-8') : null);
+                $deleted++;
+            }
+        }
+        return ['warned' => $warned, 'deleted' => $deleted];
     }
 
     private function delete(string $sql): int

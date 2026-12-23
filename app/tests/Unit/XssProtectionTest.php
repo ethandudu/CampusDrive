@@ -8,6 +8,7 @@ require_once __DIR__ . '/../../utils/emailTemplates/welcome.php';
 require_once __DIR__ . '/../../utils/emailTemplates/join_request_received.php';
 require_once __DIR__ . '/../../utils/emailTemplates/join_request_accepted.php';
 require_once __DIR__ . '/../../utils/emailTemplates/join_request_declined.php';
+require_once __DIR__ . '/../../utils/emailTemplates/inactive_account_warning.php';
 
 final class XssProtectionTest extends TestCase
 {
@@ -37,6 +38,14 @@ final class XssProtectionTest extends TestCase
         $this->assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;<br />', $bodies[2]);
         $this->assertStringContainsString('dans 7 jours', $bodies[2]);
         $this->assertStringNotContainsString('Message de l’ambassadeur', joinRequestDeclinedEmailTemplate('Promo', '  ', 7)['body']);
+    }
+
+    public function testInactivityWarningShowsTheDateAndEscapesTheLink(): void
+    {
+        $body = inactiveAccountWarningEmailTemplate('2027-02-01', 'https://campus.test/login.php?a="b"')['body'];
+        $this->assertStringContainsString('01/02/2027', $body);
+        $this->assertStringContainsString('2027-02-01', $body);
+        $this->assertStringContainsString('login.php?a=&quot;b&quot;', $body);
     }
 
     public function testEmailLayoutIncludesTheEmbeddedCampusDriveLogoAtTheTop(): void

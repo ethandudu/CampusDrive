@@ -22,6 +22,8 @@ final class CleanupJobHandler implements JobHandler
         private readonly DatabaseJobQueue $queue,
         private readonly int $keepDays = 7,
         private readonly ?RetentionRepository $retention = null,
+        /** @var (\Closure(string, string): void)|null sends the inactivity warning; null skips the accounts */
+        private readonly ?\Closure $warnInactiveAccount = null,
     ) {
     }
 
@@ -34,6 +36,9 @@ final class CleanupJobHandler implements JobHandler
     {
         $this->queue->purgeDone($this->keepDays);
         $this->retention?->purge();
+        if ($this->retention !== null && $this->warnInactiveAccount !== null) {
+            $this->retention->purgeInactiveAccounts($this->warnInactiveAccount);
+        }
 
         $stmt = $this->db->prepare(
             "SELECT id, promotion_id, file_path FROM files
