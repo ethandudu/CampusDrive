@@ -10,6 +10,7 @@ $userRepository = new UserRepository();
 require_once 'utils/session.php';
 require_once 'utils/access.php';
 require_once 'utils/i18n.php';
+require_once 'utils/input.php';
 require_once 'utils/mail.php';
 require_once 'utils/emailTemplates/password_changed.php';
 
@@ -43,7 +44,7 @@ $user = $userRepository->getUserDetails($_SESSION['user_id']);
 
 // Handle language update
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'update_language') {
-    $language = $_POST['language'] ?? '';
+    $language = inputString($_POST, 'language');
     if (!array_key_exists($language, SUPPORTED_LOCALES)) {
         $error = t('invalid_language');
     } else {

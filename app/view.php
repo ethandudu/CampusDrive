@@ -14,12 +14,13 @@ require_once 'utils/db.php';
 $fileRepository = new FileRepository();
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
+require_once 'utils/input.php';
 
 if (!isset($_SESSION['user_id'])) {
     die(t('unauthorized_access'));
 }
 
-$file_id = (string) ($_GET['id'] ?? 0);
+$file_id = inputString($_GET, 'id');
 
 // The file's own promotion decides who may read it: membership, role and approval are checked in the database.
 $file = $fileRepository->getFileById($file_id);

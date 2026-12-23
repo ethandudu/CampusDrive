@@ -1,6 +1,7 @@
 <?php
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
+require_once 'utils/input.php';
 require_once 'utils/mail.php';
 require_once 'utils/emailTemplates/contact_notification.php';
 
@@ -10,13 +11,13 @@ if (empty($_SESSION['csrf_token'])) {
 
 $message = '';
 $error = '';
-$name = trim($_POST['name'] ?? '');
-$email = trim($_POST['email'] ?? '');
-$subject = trim($_POST['subject'] ?? '');
-$content = trim($_POST['message'] ?? '');
+$name = trim(inputString($_POST, 'name'));
+$email = trim(inputString($_POST, 'email'));
+$subject = trim(inputString($_POST, 'subject'));
+$content = trim(inputString($_POST, 'message'));
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         $error = t('security_error');
     } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL) || $name === '' || $subject === '' || $content === '') {
         $error = 'Veuillez renseigner tous les champs avec une adresse e-mail valide.';

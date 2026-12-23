@@ -16,6 +16,7 @@ $invitationRepository = new InvitationRepository();
 require_once 'utils/session.php';
 require_once 'utils/access.php';
 require_once 'utils/i18n.php';
+require_once 'utils/input.php';
 require_once 'utils/mail.php';
 require_once 'utils/emailTemplates/invitation.php';
 require_once 'utils/emailTemplates/file_approved.php';
@@ -64,7 +65,7 @@ if (isset($_GET['success']) && is_string($_GET['success']) && in_array($_GET['su
 }
 
 if (isset($_GET['folderId'])) {
-    $folderId = ($_GET['folderId']) && $_GET['folderId'] !== 'null' && $_GET['folderId'] !== ''
+    $folderId = !in_array(inputString($_GET, 'folderId'), ['', '0', 'null'], true)
         ? $_GET['folderId']
         : null;
     $folderDetails = $fileRepository->getPromotionFolderFiles($folderId, $promotionId);
@@ -83,14 +84,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // Handle announcement update
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['announcement_text'])) {
-    $announcement_text = trim($_POST['announcement_text']);
+    $announcement_text = trim(inputString($_POST, 'announcement_text'));
     $announcement_enabled = isset($_POST['announcement_enabled']) && $_POST['announcement_enabled'] === '1';
     $stmt = $promotionRepository->updateAnnouncement($promotionId, $announcement_text, $announcement_enabled);
 }
 
 // Handle invitation deletion
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete' && isset($_POST['invitation_id'])) {
-    $invitation_id = htmlspecialchars($_POST['invitation_id']);
+    $invitation_id = htmlspecialchars(inputString($_POST, 'invitation_id'));
     $invitationRepository->deleteInvitation($invitation_id, $promotionId);
     header('Location: ambassador.php' . $promotionQuery . '&success=invitation_deleted');
     exit;
@@ -98,7 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
 // Handle invitation generation
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['invite_email'])) {
-    $_POST['invite_email'] = strtolower(trim($_POST['invite_email']));
+    $_POST['invite_email'] = strtolower(trim(inputString($_POST, 'invite_email')));
     // Only the students of the promotion's university can be invited.
     $inviteeRefusal = $invitationRepository->inviteeRefusal($_POST['invite_email'], $promotionId);
     if ($inviteeRefusal !== null) {
@@ -123,8 +124,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['invite_email'])) {
 
 // Create new folder
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'create_folder') {
-    $folder_name = trim($_POST['folder_name']);
-    $parent_id = isset($_POST['parent_id']) && $_POST['parent_id'] !== '' && $_POST['parent_id'] !== 'null'
+    $folder_name = trim(inputString($_POST, 'folder_name'));
+    $parent_id = !in_array(inputString($_POST, 'parent_id'), ['', 'null'], true)
         ? $_POST['parent_id']
         : null;
     if (!empty($folder_name)) {
@@ -142,13 +143,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
 // Delete folder
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_folder') {
-    $folder_id = $_POST['element_id'];
+    $folder_id = inputString($_POST, 'element_id');
     $fileRepository->deletePromotionFolder($promotionId, $folder_id);
 }
 
 // Delete file
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_file') {
-    $file_id = (string) $_POST['element_id'];
+    $file_id = inputString($_POST, 'element_id');
     $fileRepository->rejectPromotionFile($promotionId, $file_id);
 }
 
@@ -241,7 +242,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? null) === 'upd
 
 // Validation or rejection of files
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['file_action'])) {
-    $file_id = (string) $_POST['file_id'];
+    $file_id = inputString($_POST, 'file_id');
     $file = $fileRepository->getFile($promotionId, $file_id);
     if ($file && $file['promotion_id'] == $promotionId) {
         $uploader = $file ? $userRepository->getUserDetails((string) $file['user_id']) : null;

@@ -15,6 +15,7 @@ $invitationRepository = new InvitationRepository();
 $logRepository = new LogRepository();
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
+require_once 'utils/input.php';
 require_once 'dCaptcha/captcha.php';
 require_once 'utils/mail.php';
 require_once 'utils/config.php';
@@ -35,7 +36,7 @@ if (isset($_GET['ShowCaptcha'])) {
 }
 
 $message = ''; $error = '';
-$token = htmlspecialchars(trim($_GET['token'] ?? ''));
+$token = htmlspecialchars(trim(inputString($_GET, 'token')));
 $invitation = null;
 $invited_email = '';
 
@@ -62,12 +63,12 @@ if ($token) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
     }
 
-    if($_POST['action'] === 'change_locale' && isset($_POST['locale'])) {
-        $newLocale = $_POST['locale'];
+    if (inputString($_POST, 'action') === 'change_locale') {
+        $newLocale = inputString($_POST, 'locale');
         if (array_key_exists($newLocale, SUPPORTED_LOCALES)) {
             $_SESSION['locale'] = $newLocale;
         }
@@ -83,8 +84,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     // Password complexity validation
-    $password = $_POST['password'] ?? '';
-    $confirm_password = $_POST['confirm_password'] ?? '';
+    $password = inputString($_POST, 'password');
+    $confirm_password = inputString($_POST, 'confirm_password');
     if ($password !== $confirm_password) {
         $error = t('password_mismatch');
     } elseif (($passwordViolation = PasswordPolicy::violation($password)) !== null) {
@@ -92,8 +93,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $email = htmlspecialchars(trim($_POST['email']));
-    $password = password_hash($_POST['password'], PASSWORD_BCRYPT);
-    $captcha_input = htmlspecialchars(trim($_POST['captcha'] ?? ''));
+    $password = password_hash($password, PASSWORD_BCRYPT);
+    $captcha_input = htmlspecialchars(trim(inputString($_POST, 'captcha')));
 
     // Captcha validation
     if (empty($captcha_input) || strtolower($captcha_input) !== strtolower($_SESSION['captcha'] ?? '')) {

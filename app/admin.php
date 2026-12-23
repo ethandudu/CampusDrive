@@ -6,6 +6,7 @@ use CampusDrive\Infrastructure\Database\UserRepository;
 require_once 'utils/db.php';
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
+require_once 'utils/input.php';
 
 $userRepository = new UserRepository();
 $promotionRepository = new PromotionRepository();
@@ -26,10 +27,10 @@ if (empty($_SESSION['csrf_token'])) {
 
 // approve promotion request
 if (isset($_POST['approve_promo_id'])) {
-    if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
     }
-    $promo_id = (string) $_POST['approve_promo_id'];
+    $promo_id = inputString($_POST, 'approve_promo_id');
     $promo_to_activate = $promotionRepository->getPromotionDetails($promo_id);
 
     try {
@@ -49,11 +50,11 @@ if (isset($_POST['approve_promo_id'])) {
 
 // reject promotion request
 if (isset($_POST['reject_promo_id'])) {
-    if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
     }
-    $promo_id = $_POST['reject_promo_id'];
-    $reason = mb_substr(trim((string) ($_POST['reject_message'] ?? '')), 0, 1000);
+    $promo_id = inputString($_POST, 'reject_promo_id');
+    $reason = mb_substr(trim(inputString($_POST, 'reject_message')), 0, 1000);
     $promo_to_reject = $promotionRepository->getPromotionDetails($promo_id);
 
     if ($promo_to_reject && $promo_to_reject['status'] === 'pending'

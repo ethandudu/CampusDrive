@@ -9,6 +9,7 @@ $logRepository = new LogRepository();
 require_once 'utils/session.php';
 require_once 'utils/access.php';
 require_once 'utils/i18n.php';
+require_once 'utils/input.php';
 $compose = json_decode(file_get_contents(__DIR__ . '/composer.json'), true);
 $appVersion = is_array($compose) ? ($compose['version'] ?? '') : '';
 $message = '';
@@ -46,12 +47,12 @@ if (isset($_GET['activated'])) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
     }
 
-    if($_POST['action'] === 'change_locale' && isset($_POST['locale'])) {
-        $newLocale = $_POST['locale'];
+    if (inputString($_POST, 'action') === 'change_locale') {
+        $newLocale = inputString($_POST, 'locale');
         if (array_key_exists($newLocale, SUPPORTED_LOCALES)) {
             $_SESSION['locale'] = $newLocale;
         }
@@ -59,17 +60,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
-    $user = $userRepository->loginUser($_POST['email'], $_POST['password']);
+    $email = inputString($_POST, 'email');
+    $user = $userRepository->loginUser($email, inputString($_POST, 'password'));
 
     if ($user !== null) {
         if (isset($user['error'])) {
-            $logRepository->logLogin(false, null, $_POST['email']);
+            $logRepository->logLogin(false, null, $email);
             header('Location: login.php?error=' . urlencode($user['error']) . ($nextQuery === '' ? '' : '&' . $nextQuery));
             exit;
         }
 
         $user = $user[0];
-        $logRepository->logLogin(true, (string) $user['id'], $user['email'] ?? $_POST['email']);
+        $logRepository->logLogin(true, (string) $user['id'], $user['email'] ?? $email);
         $userRepository->recordLogin((string) $user['id']);
         startAuthenticatedSession($user);
         $_SESSION['locale'] = in_array($user['language'] ?? null, array_keys(SUPPORTED_LOCALES), true)
@@ -79,7 +81,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header('Location: ' . ($returnPath ?? userHomePage((string) $user['id'], (string) $user['role'])));
         exit;
     } else {
-        $logRepository->logLogin(false, null, $_POST['email']);
+        $logRepository->logLogin(false, null, $email);
         $error = t('invalid_credentials');
     }
 }

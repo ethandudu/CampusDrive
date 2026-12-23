@@ -18,6 +18,17 @@ RUN echo "file_uploads = On\n" \
          "max_execution_time = 300\n" \
          > /usr/local/etc/php/conf.d/uploads.ini
 
+# Never show PHP errors to visitors: they go to the container logs, without the arguments of the calls
+# (passwords, tokens). error_log is left unset on purpose: Apache and the CLI then both write to stderr.
+RUN printf '%s\n' \
+         "display_errors = Off" \
+         "display_startup_errors = Off" \
+         "log_errors = On" \
+         "error_reporting = E_ALL" \
+         "expose_php = Off" \
+         "zend.exception_ignore_args = On" \
+         > /usr/local/etc/php/conf.d/errors.ini
+
 RUN chown -R www-data:www-data /var/www/html
 
 # Uploaded files live outside the web root and are only served through view.php.

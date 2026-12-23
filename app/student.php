@@ -16,6 +16,7 @@ $fileRepository = new FileRepository();
 require_once 'utils/session.php';
 require_once 'utils/access.php';
 require_once 'utils/i18n.php';
+require_once 'utils/input.php';
 
 if (!isset($_SESSION['user_id'])) {
     header('Location: login.php');
@@ -43,7 +44,7 @@ $promotionQuery = '?promotion=' . urlencode($promo_id);
 $message = ''; $error = '';
 
 if (isset($_GET['search'])) {
-    $term = trim((string) $_GET['search']);
+    $term = trim(inputString($_GET, 'search'));
     header('Content-Type: application/json');
     echo json_encode($term === '' ? ['folders' => [], 'files' => []] : [
             'folders' => $fileRepository->searchFolders($term, $promo_id),
@@ -53,7 +54,7 @@ if (isset($_GET['search'])) {
 }
 
 if (isset($_GET['folderId'])) {
-    $folder_id = ($_GET['folderId']) && $_GET['folderId'] !== 'null' && $_GET['folderId'] !== ''
+    $folder_id = !in_array(inputString($_GET, 'folderId'), ['', '0', 'null'], true)
             ? $_GET['folderId']
             : null;
     $folder_details = $fileRepository->getPromotionFolderFiles($folder_id, $promo_id);
@@ -77,14 +78,14 @@ $studentAnnouncement_storage_key = $studentAnnouncement === null
 
 // Upload file handling
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
-    if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
     }
     $file = $_FILES['file_upload'];
-    $folder_id = isset($_POST['folder_id']) && $_POST['folder_id'] !== '' && $_POST['folder_id'] !== 'null'
+    $folder_id = !in_array(inputString($_POST, 'folder_id'), ['', 'null'], true)
             ? $_POST['folder_id']
             : null;
-    $display_name = isset($_POST['file_name']) && trim($_POST['file_name']) !== ''
+    $display_name = trim(inputString($_POST, 'file_name')) !== ''
             ? trim($_POST['file_name'])
             : $file['name'];
 
