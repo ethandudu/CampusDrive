@@ -382,6 +382,8 @@ final class AdminPagesTest extends TestCase
         $member = $this->db->prepare('INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, ?)');
         $member->execute([$this->promotionId, $memberId, 'member']);
         $member->execute([$this->otherPromotionId, $pendingId, 'ambassador']);
+        $this->db->prepare('UPDATE users SET last_login_at = NOW() - INTERVAL 200 DAY WHERE id = ?')->execute([$memberId]);
+        $this->db->prepare("UPDATE users SET last_login_at = NULL WHERE email = ?")->execute([$loneEmail]);
 
         foreach ([
             $adminEmail => 'Location: admin.php',
@@ -396,6 +398,12 @@ final class AdminPagesTest extends TestCase
                 'csrf_token' => $match[1], 'email' => $email, 'password' => 'Password123!', 'action' => 'login',
             ]);
             $this->assertContains($location, $headers, $email);
+        }
+        // Each successful sign-in is recorded: the inactivity counts from it.
+        $lastLogin = $this->db->prepare('SELECT last_login_at >= NOW() - INTERVAL 1 MINUTE FROM users WHERE email = ?');
+        foreach ([$memberEmail, $loneEmail] as $email) {
+            $lastLogin->execute([$email]);
+            $this->assertSame(1, (int) $lastLogin->fetchColumn(), $email);
         }
     }
 

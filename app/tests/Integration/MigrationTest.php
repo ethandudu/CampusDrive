@@ -145,6 +145,8 @@ final class MigrationTest extends TestCase
         $this->migrate();
 
         $this->assertSame('3', $this->db->query("SELECT value FROM settings WHERE setting_key = 'db_version'")->fetchColumn());
+        $this->assertSame(0, (int) $this->db->query('SELECT COUNT(*) FROM users WHERE last_login_at IS NULL OR last_login_at < NOW() - INTERVAL 1 MINUTE')->fetchColumn(),
+            'the existing accounts count their inactivity from the migration');
         $expected = [
             $ids['A'] . '/' . $ids['ambassador'] => 'ambassador',
             $ids['A'] . '/' . $ids['student'] => 'member',

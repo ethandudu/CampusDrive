@@ -161,6 +161,12 @@ final class UserRepository extends DatabaseRepository
         return $stmt->fetch() ?: null;
     }
 
+    /** Records a successful sign-in: the account's inactivity counts from now. */
+    public function recordLogin(string $userId): void
+    {
+        $this->connection()->prepare('UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$userId]);
+    }
+
     public function updateUserLanguage(string $userId, string $language): bool
     {
         if (!in_array($language, ['fr', 'en'], true)) {

@@ -256,6 +256,14 @@ BEGIN
                 DROP COLUMN promotion_id;
         END IF;
 
+        -- Last successful sign-in: an account inactive for 12 months is deleted. The accounts that exist
+        -- before this version count their 12 months from the migration.
+        ALTER TABLE users
+            ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP NULL DEFAULT NULL AFTER totp;
+        UPDATE users
+        SET last_login_at = CURRENT_TIMESTAMP
+        WHERE last_login_at IS NULL;
+
         -- What an action concerned, beyond the account that performed it (membership changes).
         ALTER TABLE logs
             ADD COLUMN IF NOT EXISTS details VARCHAR(500) DEFAULT NULL AFTER ip_address;

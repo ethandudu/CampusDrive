@@ -70,6 +70,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $user = $user[0];
         $logRepository->logLogin(true, (string) $user['id'], $user['email'] ?? $_POST['email']);
+        $userRepository->recordLogin((string) $user['id']);
         startAuthenticatedSession($user);
         $_SESSION['locale'] = in_array($user['language'] ?? null, array_keys(SUPPORTED_LOCALES), true)
             ? $user['language']

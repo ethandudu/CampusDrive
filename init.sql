@@ -6,6 +6,7 @@ CREATE TABLE users (
     language VARCHAR(5) NOT NULL DEFAULT 'fr',
     activation_token VARCHAR(64) UNIQUE DEFAULT NULL,
     totp VARCHAR(32) DEFAULT NULL,
+    last_login_at TIMESTAMP NULL DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
