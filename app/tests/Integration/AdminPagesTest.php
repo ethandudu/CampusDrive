@@ -5,6 +5,7 @@ namespace Tests\Integration;
 use CampusDrive\Infrastructure\Database\LoginCodeRepository;
 use CampusDrive\Infrastructure\Database\MfaRepository;
 use CampusDrive\Infrastructure\Database\RateLimitRepository;
+use CampusDrive\Infrastructure\Database\SettingsRepository;
 use CampusDrive\Infrastructure\Security\Passkeys;
 use PDO;
 use PHPUnit\Framework\TestCase;
@@ -2064,6 +2065,43 @@ final class AdminPagesTest extends TestCase
         $this->assertSame('approved', $status->fetchColumn());
         [, $body] = $this->request($page);
         $this->assertStringContainsString('Aucune demande en attente.', $body);
+    }
+
+    public function testAnnouncementsAndFolderPathsAreEscapedWhenShown(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        // One text stored as is, which the application never does, and one stored encoded, as usual.
+        $raw = '<img src=x onerror=alert(1)>';
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id, announcement_text, announcement_enabled) VALUES (?, 'Escaping', 'active', ?, ?, 1)")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db), '</textarea>' . $raw]);
+        $this->db->prepare("INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, 'ambassador')")->execute([$this->promotionId, $userId]);
+        foreach ([$raw, 'Droit &amp; &lt;Eco&gt;'] as $name) {
+            $folderId = $this->db->query('SELECT UUID()')->fetchColumn();
+            $this->db->prepare('INSERT INTO folders (id, promotion_id, name) VALUES (?, ?, ?)')->execute([$folderId, $this->promotionId, $name]);
+            $this->db->prepare("INSERT INTO files (id, user_id, promotion_id, original_name, file_path, file_type, folder_id, status, processing_status) VALUES (UUID(), ?, ?, 'a.pdf', ?, 'application/pdf', ?, 'pending', 'clean')")
+                ->execute([$userId, $this->promotionId, 'escaping_' . $folderId . '.pdf', $folderId]);
+        }
+        $settings = new SettingsRepository($this->db);
+        $before = $settings->getAnnouncementDetails();
+        try {
+            $settings->updateAnnouncement('Exam & <b>results</b>', true);
+            $this->login($email);
+            [, $student] = $this->request('student.php?promotion=' . $this->promotionId);
+            [, $ambassador] = $this->request('ambassador.php?promotion=' . $this->promotionId);
+        } finally {
+            $settings->updateAnnouncement(html_entity_decode($before['text'], ENT_QUOTES, 'UTF-8'), $before['enabled']);
+        }
+        $escaped = '&lt;img src=x onerror=alert(1)&gt;';
+        $this->assertStringContainsString('</strong> Exam &amp; &lt;b&gt;results&lt;/b&gt;', $student);
+        $this->assertStringContainsString('</strong> &lt;/textarea&gt;' . $escaped, $student);
+        $this->assertStringContainsString('rows="3">&lt;/textarea&gt;' . $escaped . '</textarea>', $ambassador);
+        $this->assertStringContainsString('>/' . $escaped . '</div>', $ambassador);
+        $this->assertStringContainsString('>/Droit &amp; &lt;Eco&gt;</div>', $ambassador);
+        foreach ([$student, $ambassador] as $page) {
+            $this->assertStringNotContainsString($raw, $page);
+            $this->assertStringNotContainsString('&amp;amp;', $page);
+        }
     }
 
     public function testEverySignedInPageHasTheSameBannerWithTheCurrentPageHighlighted(): void

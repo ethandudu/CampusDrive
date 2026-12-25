@@ -66,6 +66,8 @@ if (isset($_GET['folderId'])) {
 }
 
 
+// Announcements are stored already HTML-encoded: escaping them again keeps the page safe even if one was stored as is.
+$escapeStored = static fn(string $value): string => htmlspecialchars(html_entity_decode($value, ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8');
 $settingsRepository = new SettingsRepository();
 $adminAnnouncement = $settingsRepository->getEnabledAnnouncement();
 $announcement_storage_key = $adminAnnouncement === null
@@ -198,13 +200,13 @@ if (!$my_pending_files) {
 <div class="container">
     <?php if ($adminAnnouncement !== null): ?>
         <div id="announcement" class="alert alert-info alert-dismissible d-none" role="status">
-            <strong><?= t('announcement') ?>:</strong> <?= $adminAnnouncement ?>
+            <strong><?= t('announcement') ?>:</strong> <?= $escapeStored($adminAnnouncement) ?>
             <button id="dismissAnnouncement" type="button" class="btn-close" data-bs-dismiss="alert" aria-label="<?= t('close') ?>"></button>
         </div>
     <?php endif; ?>
     <?php if ($studentAnnouncement !== null): ?>
         <div id="studentAnnouncement" class="alert alert-info alert-dismissible d-none" role="status">
-            <strong><?= t('ambassador_announcement') ?>:</strong> <?= $studentAnnouncement?>
+            <strong><?= t('ambassador_announcement') ?>:</strong> <?= $escapeStored($studentAnnouncement) ?>
             <button id="dismissStudentAnnouncement" type="button" class="btn-close" data-bs-dismiss="alert" aria-label="<?= t('close') ?>"></button>
         </div>
     <?php endif; ?>
@@ -338,6 +340,9 @@ if (!$my_pending_files) {
         textarea.innerHTML = String(value ?? '');
         return textarea.value;
     };
+    // Folder names and paths are stored already HTML-encoded (see FileRepository::createFolder): escaping them again
+    // here keeps the page safe even if one was stored as is.
+    const escapeStored = value => escapeHtml(decodeHtmlEntities(value));
 
     const timestamp = value => {
         const time = value ? new Date(value).getTime() : NaN;
@@ -392,13 +397,12 @@ if (!$my_pending_files) {
 
                 if (data.folders && data.folders.length) {
                     hasContent = true;
-                    // Folder names are stored already HTML-encoded (see FileRepository::createFolder).
                     data.folders.forEach(folder => {
                         rows.push(`
                             <tr data-sort-group="0">
-                                <td data-sort-value="${escapeHtml(decodeHtmlEntities(folder.name))}">
+                                <td data-sort-value="${escapeStored(folder.name)}">
                                     <button class="btn btn-sm btn-link p-0 text-decoration-none fw-bold" data-folder-id="${escapeHtml(folder.id)}">
-                                        📁 ${folder.name}
+                                        📁 ${escapeStored(folder.name)}
                                     </button>
                                 </td>
                                 <td>${Number(folder.file_count) || 0}</td>
@@ -447,10 +451,10 @@ if (!$my_pending_files) {
             .then(({folders = [], files = []}) => {
                 const rows = folders.map(folder => `
                     <tr data-sort-group="0">
-                        <td data-sort-value="${escapeHtml(decodeHtmlEntities(folder.name))}">
-                            <div class="small text-muted">${folder.path}</div>
+                        <td data-sort-value="${escapeStored(folder.name)}">
+                            <div class="small text-muted">${escapeStored(folder.path)}</div>
                             <button class="btn btn-sm btn-link p-0 text-decoration-none fw-bold" data-folder-id="${escapeHtml(folder.id)}">
-                                📁 ${folder.name}
+                                📁 ${escapeStored(folder.name)}
                             </button>
                         </td>
                         <td>${Number(folder.file_count) || 0}</td>
@@ -460,7 +464,7 @@ if (!$my_pending_files) {
                 `);
                 files.forEach(file => rows.push(`
                     <tr data-sort-group="1">
-                        <td data-sort-value="${escapeHtml(file.original_name)}">📄 <div class="small text-muted">${file.path}</div>${escapeHtml(file.original_name)}</td>
+                        <td data-sort-value="${escapeHtml(file.original_name)}">📄 <div class="small text-muted">${escapeStored(file.path)}</div>${escapeHtml(file.original_name)}</td>
                         <td></td>
                         <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? new Date(file.created_at).toLocaleString(locale) : ''}</td>
                         <td><a href="view.php?id=${escapeHtml(encodeURIComponent(file.id))}" target="_blank" class="btn btn-sm btn-outline-info">${labels.view}</a></td>

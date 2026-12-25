@@ -521,7 +521,7 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
                                     <?php foreach ($pending_files as $pf): ?>
                                         <tr>
                                             <td class="align-middle" data-sort-value="<?= htmlspecialchars($pf['original_name']) ?>">
-                                                <div class="small text-muted"><?= $pf['path'] ?></div>
+                                                <div class="small text-muted"><?= htmlspecialchars(html_entity_decode($pf['path'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></div>
                                                 <b><?= htmlspecialchars($pf['original_name']) ?></b>
                                             </td>
                                             <td class="align-middle"><?= htmlspecialchars($pf['uploader_email'] ?? t('deleted_user')) ?></td>
@@ -562,7 +562,7 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
                                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                                 <div class="mb-3">
                                     <label for="announcementText" class="form-label"><?= t('announcement_text') ?></label>
-                                    <textarea class="form-control" id="announcementText" name="announcement_text" rows="3"><?= $announcement['announcement_text'] ?? '' ?></textarea>
+                                    <textarea class="form-control" id="announcementText" name="announcement_text" rows="3"><?= htmlspecialchars(html_entity_decode($announcement['announcement_text'] ?? '', ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></textarea>
                                 </div>
                                 <div class="form-check mb-3">
                                     <input type="hidden" name="announcement_enabled" value="0">
@@ -697,6 +697,9 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
         textarea.innerHTML = String(value ?? '');
         return textarea.value;
     };
+    // Folder names and paths are stored already HTML-encoded (see FileRepository::createFolder): escaping them again
+    // here keeps the page safe even if one was stored as is.
+    const escapeStored = value => escapeHtml(decodeHtmlEntities(value));
 
     const timestamp = value => {
         const time = value ? new Date(value).getTime() : NaN;
@@ -729,13 +732,12 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
 
                 if (data.folders && data.folders.length) {
                     hasContent = true;
-                    // Folder names are stored already HTML-encoded (see FileRepository::createFolder).
                     data.folders.forEach(folder => {
                         rows.push(`
                             <tr data-sort-group="0">
-                                <td data-sort-value="${escapeHtml(decodeHtmlEntities(folder.name))}">
+                                <td data-sort-value="${escapeStored(folder.name)}">
                                     <button class="btn btn-sm btn-link p-0 text-decoration-none fw-bold" data-action="open-folder" data-id="${escapeHtml(folder.id)}">
-                                        📁 ${folder.name}
+                                        📁 ${escapeStored(folder.name)}
                                     </button>
                                 </td>
                                 <td>${Number(folder.file_count) || 0}</td>
