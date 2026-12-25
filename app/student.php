@@ -186,9 +186,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
         $error = t('file_upload_error');
     }
 }
+$maxUploadBytes = ini_parse_quantity((string) ini_get('upload_max_filesize'));
+$tooLargeMessage = t('upload_too_large', ['limit' => formatStorage($maxUploadBytes)]);
 if ($uploadTooLarge) {
     (new LogRepository())->logFileUpload(false, (string) $user_id);
-    $error = t('upload_too_large', ['limit' => formatStorage(ini_parse_quantity((string) ini_get('upload_max_filesize')))]);
+    $error = $tooLargeMessage;
 }
 
 $my_pending_files = $fileRepository->getUserPendingFiles((string) $user_id, $promo_id);
@@ -311,7 +313,8 @@ if (!$my_pending_files) {
                 <div class="modal-body">
                     <div class="mb-3">
                         <label class="form-label"><?= t('select_file') ?></label>
-                        <input type="file" class="form-control" name="file_upload" id="uploadFileInput" required accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.gif,.mp4,.webm">
+                        <input type="file" class="form-control" name="file_upload" id="uploadFileInput" required accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.gif,.mp4,.webm" data-max-bytes="<?= $maxUploadBytes ?>" aria-describedby="uploadFileTooLarge">
+                        <div class="invalid-feedback" id="uploadFileTooLarge"><?= htmlspecialchars($tooLargeMessage, ENT_QUOTES, 'UTF-8') ?></div>
                         <div class="form-text"><?= t('formats') ?></div>
                     </div>
                     <div class="mb-3">
@@ -515,6 +518,10 @@ if (!$my_pending_files) {
     });
 
     document.querySelector('#uploadFileInput').addEventListener('change', function () {
+        // Told at once rather than after the transfer; the server checks the size too.
+        const tooLarge = this.files.length > 0 && this.files[0].size > Number(this.dataset.maxBytes);
+        this.classList.toggle('is-invalid', tooLarge);
+        this.setCustomValidity(tooLarge ? document.querySelector('#uploadFileTooLarge').textContent : '');
         const nameInput = document.querySelector('#uploadFileNameInput');
         if (this.files.length && !nameInput.value) {
             nameInput.value = this.files[0].name;

@@ -1743,9 +1743,12 @@ final class AdminPagesTest extends TestCase
         $this->login($email);
         $tooLarge = ['promotion_id' => $this->promotionId, 'content' => str_repeat('x', 11 * 1024 * 1024)];
 
+        // The page gives the limit to the browser, which refuses the file before sending it.
+        $this->assertMatchesRegularExpression('/id="uploadFileInput"[^>]* data-max-bytes="[1-9]\d+"/', $this->request('student.php?promotion=' . $this->promotionId)[1]);
+
         [$headers, $body] = $this->request('student.php?promotion=' . $this->promotionId, $tooLarge);
         $this->assertStringContainsString('200', $headers[0]);
-        $this->assertStringContainsString('Ce fichier est trop lourd', $body);
+        $this->assertMatchesRegularExpression('/<div class="alert alert-danger[^>]*>\s*Ce fichier est trop lourd/', $body);
         $this->assertStringContainsString('Too large', $body);
 
         // The address of the form gives no access to a promotion the account does not belong to.
