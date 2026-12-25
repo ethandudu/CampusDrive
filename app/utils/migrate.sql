@@ -279,9 +279,19 @@ BEGIN
         ALTER TABLE invitations
             MODIFY expires_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP;
 
+        -- Activation and invitation tokens are stored hashed; the activation links already sent keep working.
+        -- A hash looks like a token: the version is written in the same transaction, so that a run interrupted
+        -- before it, then started again, hashes nothing twice. Keep this last.
+        START TRANSACTION;
+        UPDATE users
+        SET activation_token = SHA2(activation_token, 256)
+        WHERE activation_token IS NOT NULL;
+        UPDATE invitations
+        SET token = SHA2(token, 256);
         UPDATE settings
         SET value = '3'
         WHERE setting_key = 'db_version';
+        COMMIT;
         SET current_version_number = 3;
     END IF;
 END//

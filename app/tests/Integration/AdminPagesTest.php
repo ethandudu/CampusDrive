@@ -758,8 +758,8 @@ final class AdminPagesTest extends TestCase
         $token = bin2hex(random_bytes(32));
         $secondToken = bin2hex(random_bytes(32));
         $invite = $this->db->prepare("INSERT INTO invitations (email, promotion_id, token, expires_at) VALUES (?, ?, ?, NOW() + INTERVAL 1 DAY)");
-        $invite->execute([strtoupper($invitedEmail), $this->promotionId, $token]);
-        $invite->execute([$invitedEmail, $this->promotionId, $secondToken]);
+        $invite->execute([strtoupper($invitedEmail), $this->promotionId, hash('sha256', $token)]);
+        $invite->execute([$invitedEmail, $this->promotionId, hash('sha256', $secondToken)]);
         $isMember = $this->db->prepare('SELECT COUNT(*) FROM promotion_members WHERE promotion_id = ? AND user_id = ?');
         $used = $this->db->prepare('SELECT is_used FROM invitations WHERE token = ?');
         $page = 'invitation.php?token=' . $token;
@@ -804,7 +804,7 @@ final class AdminPagesTest extends TestCase
         $this->assertContains('Location: student.php?promotion=' . urlencode($this->promotionId), $headers);
         $isMember->execute([$this->promotionId, $invitedId]);
         $this->assertSame(1, (int) $isMember->fetchColumn());
-        $used->execute([$token]);
+        $used->execute([hash('sha256', $token)]);
         $this->assertSame(1, (int) $used->fetchColumn());
         [, $body] = $this->request('invitation.php', ['csrf_token' => $match[1], 'token' => $token]);
         $this->assertStringContainsString('data-state="invalid"', $body);
@@ -814,7 +814,7 @@ final class AdminPagesTest extends TestCase
         $this->assertStringContainsString('data-state="already_member"', $body);
         [$headers] = $this->request('invitation.php', ['csrf_token' => $match[1], 'token' => $secondToken]);
         $this->assertContains('Location: student.php?promotion=' . urlencode($this->promotionId), $headers);
-        $used->execute([$secondToken]);
+        $used->execute([hash('sha256', $secondToken)]);
         $this->assertSame(1, (int) $used->fetchColumn());
         // One join, logged under the account itself; the second invitation added nothing.
         $logs = $this->membershipLogs($this->promotionId);

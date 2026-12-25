@@ -4,7 +4,7 @@ CREATE TABLE users (
     password VARCHAR(255) NOT NULL,
     role ENUM('admin', 'student') NOT NULL DEFAULT 'student',
     language VARCHAR(5) NOT NULL DEFAULT 'fr',
-    activation_token VARCHAR(64) UNIQUE DEFAULT NULL,
+    activation_token VARCHAR(64) UNIQUE DEFAULT NULL, -- SHA-256 of the emailed token
     totp VARCHAR(32) DEFAULT NULL,
     last_login_at TIMESTAMP NULL DEFAULT NULL,
     inactivity_warned_at TIMESTAMP NULL DEFAULT NULL,
@@ -71,7 +71,7 @@ CREATE TABLE invitations (
     id UUID PRIMARY KEY DEFAULT (UUID()),
     email VARCHAR(255) NOT NULL,
     promotion_id UUID NOT NULL,
-    token VARCHAR(64) UNIQUE NOT NULL,
+    token VARCHAR(64) UNIQUE NOT NULL, -- SHA-256 of the emailed token
     is_used BOOLEAN DEFAULT FALSE,
     expires_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

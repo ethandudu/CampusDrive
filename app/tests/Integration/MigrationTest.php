@@ -2,6 +2,8 @@
 
 namespace Tests\Integration;
 
+use CampusDrive\Infrastructure\Database\InvitationRepository;
+use CampusDrive\Infrastructure\Database\UserRepository;
 use PDO;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\SqlScript;
@@ -233,6 +235,25 @@ final class MigrationTest extends TestCase
         $this->assertSame($memberships, $this->memberships());
         $this->assertSame(1, (int) $this->db->query('SELECT COUNT(*) FROM universities')->fetchColumn());
         $this->assertSame('3', $this->db->query("SELECT value FROM settings WHERE setting_key = 'db_version'")->fetchColumn());
+    }
+
+    public function testTheTokensAreHashedOnceAndTheActivationLinksKeepWorking(): void
+    {
+        $ids = $this->seed();
+        $activation = bin2hex(random_bytes(16));
+        $invitation = bin2hex(random_bytes(32));
+        $this->db->prepare('UPDATE users SET activation_token = ?, password = ? WHERE id = ?')
+            ->execute([$activation, password_hash('Secret123!', PASSWORD_DEFAULT), $ids['student']]);
+        $this->db->prepare('UPDATE invitations SET token = ?')->execute([$invitation]);
+
+        $this->migrate();
+        $this->migrate();
+
+        $this->assertSame([hash('sha256', $activation)], $this->db->query('SELECT activation_token FROM users WHERE activation_token IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN));
+        $this->assertSame([hash('sha256', $invitation)], $this->db->query('SELECT token FROM invitations')->fetchAll(PDO::FETCH_COLUMN));
+        // The invitations expire at the migration: only the activation links are still usable.
+        $this->assertNull((new InvitationRepository($this->db))->getInvitationByToken($invitation));
+        $this->assertTrue((new UserRepository($this->db))->activateUser($activation, 'Secret123!'));
     }
 
     public function testACascadeUniversityKeyFromAnEarlierRunBecomesRestrict(): void

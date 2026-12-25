@@ -65,7 +65,7 @@ final class AccountCreationTest extends TestCase
         }
         $token = bin2hex(random_bytes(32));
         $this->pdo->prepare('INSERT INTO invitations (email, promotion_id, token, expires_at) VALUES (?, ?, ?, ?)')
-            ->execute([$this->email(), $this->promotionId, $token, $expiresAt]);
+            ->execute([$this->email(), $this->promotionId, hash('sha256', $token), $expiresAt]);
         return $token;
     }
 
@@ -88,6 +88,9 @@ final class AccountCreationTest extends TestCase
         $token = (string) $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT))['activation_token'];
 
         $this->assertTrue($this->users->isActivationPending($token));
+        $stored = $this->pdo->prepare('SELECT activation_token FROM users WHERE email = ?');
+        $stored->execute([$email]);
+        $this->assertFalse($this->users->isActivationPending((string) $stored->fetchColumn()), 'What the database holds must not open the link.');
         $this->assertFalse($this->users->activateUser($token, 'Another123!'));
         $this->assertFalse($this->users->activateUser(str_repeat('0', 32), 'Secret123!'));
         $this->assertSame('account_not_activated', $this->users->loginUser($email, 'Secret123!')['error'] ?? null);

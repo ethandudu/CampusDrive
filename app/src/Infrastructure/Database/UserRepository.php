@@ -16,7 +16,8 @@ final class UserRepository extends DatabaseRepository
      * Creates a student account (the global role; roles in promotions live in promotion_members).
      *
      * An address not yet verified gets an activation token: the account cannot sign in until the link sent by
-     * email is opened. An address proven by an invitation link is verified.
+     * email is opened. An address proven by an invitation link is verified. Only a hash of the token is stored:
+     * the returned one is for the email.
      *
      * @return array{id: string, activation_token: ?string}
      * @throws InvalidArgumentException if the address is invalid or already registered
@@ -37,7 +38,7 @@ final class UserRepository extends DatabaseRepository
         }
 
         $stmt = $this->connection()->prepare("INSERT INTO users (id, email, password, role, activation_token) VALUES (?, ?, ?, 'student', ?)");
-        $stmt->execute([$id, InputSanitizer::sanitize($email), $password, $activationToken]);
+        $stmt->execute([$id, InputSanitizer::sanitize($email), $password, $activationToken === null ? null : hash('sha256', $activationToken)]);
         return ['id' => $id, 'activation_token' => $activationToken];
     }
 
@@ -222,7 +223,7 @@ final class UserRepository extends DatabaseRepository
     public function isActivationPending(string $activationToken): bool
     {
         $stmt = $this->connection()->prepare('SELECT 1 FROM users WHERE activation_token = ?');
-        $stmt->execute([$activationToken]);
+        $stmt->execute([hash('sha256', $activationToken)]);
         return $stmt->fetchColumn() !== false;
     }
 
@@ -236,13 +237,13 @@ final class UserRepository extends DatabaseRepository
     public function activateUser(string $activationToken, string $password): bool
     {
         $stmt = $this->connection()->prepare('SELECT id FROM users WHERE activation_token = ?');
-        $stmt->execute([$activationToken]);
+        $stmt->execute([hash('sha256', $activationToken)]);
         $userId = $stmt->fetchColumn();
         if ($userId === false || !$this->verifyPassword((string) $userId, $password)) {
             return false;
         }
         $stmt = $this->connection()->prepare('UPDATE users SET activation_token = NULL WHERE id = ? AND activation_token = ?');
-        $stmt->execute([$userId, $activationToken]);
+        $stmt->execute([$userId, hash('sha256', $activationToken)]);
         return $stmt->rowCount() === 1;
     }
 

@@ -14,7 +14,7 @@ final class InvitationRepository extends DatabaseRepository
         $stmt = $this->connection()->prepare(
             'SELECT * FROM invitations WHERE token = ? AND is_used = 0 AND expires_at > NOW()'
         );
-        $stmt->execute([InputSanitizer::sanitize($token)]);
+        $stmt->execute([hash('sha256', $token)]);
         return $stmt->fetch() ?: null;
     }
 
@@ -33,12 +33,6 @@ final class InvitationRepository extends DatabaseRepository
         );
         $stmt->execute([$invitation['id']]);
         return $stmt->rowCount() === 1 ? $invitation : null;
-    }
-
-    public function markInvitationAsUsed(string $token): bool
-    {
-        $stmt = $this->connection()->prepare("UPDATE invitations SET is_used = 1 WHERE token = ?");
-        return $stmt->execute([InputSanitizer::sanitize($token)]);
     }
 
     /**
@@ -89,7 +83,7 @@ final class InvitationRepository extends DatabaseRepository
 
     /**
      * Creates an invitation valid for LIFETIME_DAYS days. The address's expired invitations to the promotion
-     * are deleted: the new one replaces them in the ambassador's list.
+     * are deleted: the new one replaces them in the ambassador's list. Only a hash of the token is stored.
      */
     public function createInvitation(string $email, string $promotion_id, string $token): bool
     {
@@ -103,7 +97,7 @@ final class InvitationRepository extends DatabaseRepository
         $stmt = $this->connection()->prepare(
             'INSERT INTO invitations (email, promotion_id, token, expires_at) VALUES (?, ?, ?, NOW() + INTERVAL ' . self::LIFETIME_DAYS . ' DAY)'
         );
-        return $stmt->execute([$email, $promotion_id, InputSanitizer::sanitize($token)]);
+        return $stmt->execute([$email, $promotion_id, hash('sha256', $token)]);
     }
 
     public function deleteInvitation(string $invitation_id, string $promotion_id): bool

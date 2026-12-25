@@ -117,7 +117,7 @@ final class InvitationUniversityTest extends TestCase
         $this->assertSame(['pending'], array_column($this->invitations->getPromotionInvitations($this->promotionId), 'state'));
 
         // Expired: no longer usable, no longer blocking, shown as expired, replaced by a new invitation.
-        $this->pdo->prepare('UPDATE invitations SET expires_at = NOW() - INTERVAL 1 MINUTE WHERE token = ?')->execute(['token-a-' . $this->suffix]);
+        $this->pdo->prepare('UPDATE invitations SET expires_at = NOW() - INTERVAL 1 MINUTE WHERE token = ?')->execute([hash('sha256', 'token-a-' . $this->suffix)]);
         $this->assertNull($this->invitations->getInvitationByToken('token-a-' . $this->suffix));
         $this->assertNull($this->invitations->consumeInvitation('token-a-' . $this->suffix));
         $this->assertFalse($this->invitations->checkIfEmailIsAlreadyInvited($email, $this->promotionId));
@@ -125,12 +125,13 @@ final class InvitationUniversityTest extends TestCase
         $this->invitations->createInvitation($email, $this->promotionId, 'token-b-' . $this->suffix);
         $list = $this->invitations->getPromotionInvitations($this->promotionId);
         $this->assertSame(['pending'], array_column($list, 'state'));
-        $this->assertSame('token-b-' . $this->suffix, $list[0]['token']);
+        $this->assertSame(hash('sha256', 'token-b-' . $this->suffix), $list[0]['token']);
+        $this->assertNull($this->invitations->getInvitationByToken($list[0]['token']), 'What the database holds must not open the link.');
 
         // Used: no longer blocking either, and kept in the list.
         $this->assertNotNull($this->invitations->consumeInvitation('token-b-' . $this->suffix));
         // Created a minute ago, so that the list order (newest first) does not depend on the clock.
-        $this->pdo->prepare('UPDATE invitations SET created_at = NOW() - INTERVAL 1 MINUTE WHERE token = ?')->execute(['token-b-' . $this->suffix]);
+        $this->pdo->prepare('UPDATE invitations SET created_at = NOW() - INTERVAL 1 MINUTE WHERE token = ?')->execute([hash('sha256', 'token-b-' . $this->suffix)]);
         $this->assertFalse($this->invitations->checkIfEmailIsAlreadyInvited($email, $this->promotionId));
         $this->invitations->createInvitation($email, $this->promotionId, 'token-c-' . $this->suffix);
         $this->assertSame(['pending', 'used'], array_column($this->invitations->getPromotionInvitations($this->promotionId), 'state'));
