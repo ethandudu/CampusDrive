@@ -31,7 +31,10 @@ if (empty($_SESSION['csrf_token'])) {
 
 // The promotion comes from the request, never from the session: ?promotion= for the page and its JSON
 // requests, the hidden promotion_id field for an upload. Without one, open the user's home page.
-$requestedPromotion = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' ? ($_POST['promotion_id'] ?? null) : ($_GET['promotion'] ?? null);
+// PHP drops every field of a request above post_max_size: a file too large is recognised by its empty form, and
+// the promotion is then the one of the form's address.
+$uploadTooLarge = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && $_POST === [] && $_FILES === [] && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0;
+$requestedPromotion = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$uploadTooLarge ? ($_POST['promotion_id'] ?? null) : ($_GET['promotion'] ?? null);
 if ($requestedPromotion === null) {
     header('Location: ' . userHomePage((string) $_SESSION['user_id'], (string) $_SESSION['role']));
     exit;
@@ -176,10 +179,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
             (new LogRepository())->logFileUpload(false, (string) $user_id);
             $error = t('file_type_error');
         }
+    } elseif ($file['error'] === UPLOAD_ERR_INI_SIZE) {
+        $uploadTooLarge = true;
     } else {
         (new LogRepository())->logFileUpload(false, (string) $user_id);
         $error = t('file_upload_error');
     }
+}
+if ($uploadTooLarge) {
+    (new LogRepository())->logFileUpload(false, (string) $user_id);
+    $error = t('upload_too_large', ['limit' => formatStorage(ini_parse_quantity((string) ini_get('upload_max_filesize')))]);
 }
 
 $my_pending_files = $fileRepository->getUserPendingFiles((string) $user_id, $promo_id);

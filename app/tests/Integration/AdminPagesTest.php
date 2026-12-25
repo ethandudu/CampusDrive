@@ -1732,6 +1732,28 @@ final class AdminPagesTest extends TestCase
         $this->assertSame(1, $stored());
     }
 
+    /** PHP drops all the fields of a request above post_max_size, the promotion included. */
+    public function testAFileTooLargeIsRefusedOnThePageOfThePromotion(): void
+    {
+        [$adminId, $email] = $this->createUser('admin');
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'Too large', 'active', ?)")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
+        $this->db->prepare("INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, 'member')")->execute([$this->promotionId, $adminId]);
+        $this->login($email);
+        $tooLarge = ['promotion_id' => $this->promotionId, 'content' => str_repeat('x', 11 * 1024 * 1024)];
+
+        [$headers, $body] = $this->request('student.php?promotion=' . $this->promotionId, $tooLarge);
+        $this->assertStringContainsString('200', $headers[0]);
+        $this->assertStringContainsString('Ce fichier est trop lourd', $body);
+        $this->assertStringContainsString('Too large', $body);
+
+        // The address of the form gives no access to a promotion the account does not belong to.
+        $this->db->prepare('DELETE FROM promotion_members WHERE user_id = ?')->execute([$adminId]);
+        [$headers] = $this->request('student.php?promotion=' . $this->promotionId, $tooLarge);
+        $this->assertContains('Location: discover.php?error=promotion_missing', $headers);
+    }
+
     /** Who did what, readable after the deletion of the account or the promotion concerned. */
     public function testSensitiveActionsAreLogged(): void
     {
