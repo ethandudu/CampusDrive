@@ -24,7 +24,7 @@ final class RetentionRepository extends DatabaseRepository
     public const UNACTIVATED_ACCOUNT_DAYS = 30;
     private const ACCOUNT_BATCH = 200;
 
-    /** @return array{logs: int, invitations: int, join_requests: int, rate_limits: int} the rows deleted */
+    /** @return array{logs: int, invitations: int, join_requests: int, rate_limits: int, remember_tokens: int} the rows deleted */
     public function purge(): array
     {
         return [
@@ -39,6 +39,7 @@ final class RetentionRepository extends DatabaseRepository
                     AND decided_at < NOW() - INTERVAL " . self::JOIN_REQUEST_DAYS . ' DAY'
             ),
             'rate_limits' => $this->delete('DELETE FROM rate_limits WHERE expires_at < UNIX_TIMESTAMP()'),
+            'remember_tokens' => $this->delete('DELETE FROM remember_tokens WHERE expires_at < UNIX_TIMESTAMP()'),
         ];
     }
 

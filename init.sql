@@ -142,6 +142,17 @@ CREATE TABLE rate_limits (
     INDEX idx_rate_limits_expires_at (expires_at)
 );
 
+-- Devices that stay signed in (RememberTokenRepository).
+CREATE TABLE remember_tokens (
+    token_hash CHAR(64) PRIMARY KEY,
+    user_id UUID NOT NULL,
+    auth_fingerprint CHAR(64) NOT NULL,
+    expires_at BIGINT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_remember_tokens_user_id (user_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
 CREATE TABLE settings (
     setting_key VARCHAR(255) UNIQUE NOT NULL PRIMARY KEY ,
     value TEXT NOT NULL

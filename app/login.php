@@ -55,6 +55,12 @@ if (isset($_GET['activated'])) {
     }
 }
 
+// Already signed in, possibly by "remember me" just now.
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_SESSION['user_id']) && $message === '' && $error === '') {
+    header('Location: ' . ($returnPath ?? userHomePage((string) $_SESSION['user_id'], (string) $_SESSION['role'])));
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
@@ -103,6 +109,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $logRepository->logLogin(true, (string) $user['id'], $user['email'] ?? $email);
         $userRepository->recordLogin((string) $user['id']);
         startAuthenticatedSession($user);
+        // Whoever was remembered on this device no longer is.
+        forgetDevice();
+        if (inputString($_POST, 'remember') === '1') {
+            rememberDevice($user);
+        }
         $_SESSION['locale'] = in_array($user['language'] ?? null, array_keys(SUPPORTED_LOCALES), true)
             ? $user['language']
             : DEFAULT_LOCALE;
@@ -162,6 +173,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         <div class="mb-4">
                             <label for="password" class="form-label"><?= t('password') ?></label>
                             <input type="password" class="form-control" id="password" name="password" required>
+                        </div>
+                        <div class="form-check mb-4">
+                            <input type="checkbox" class="form-check-input" id="remember" name="remember" value="1" aria-describedby="remember-help">
+                            <label for="remember" class="form-check-label"><?= t('remember_me') ?></label>
+                            <div class="form-text mt-0" id="remember-help"><?= t('remember_me_help') ?></div>
                         </div>
                         <?= $captchaRequired ? captchaField('login.php') : '' ?>
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">

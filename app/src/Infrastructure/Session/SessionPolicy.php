@@ -8,10 +8,13 @@ namespace CampusDrive\Infrastructure\Session;
 final class SessionPolicy
 {
     /** Seconds without any request before the session is dropped. */
-    public const IDLE_TIMEOUT = 3600;
+    public const IDLE_TIMEOUT = 21600;
 
     /** Seconds after login before the user has to sign in again, whatever the activity. */
     public const ABSOLUTE_TIMEOUT = 43200;
+
+    /** Seconds a device stays signed in with "remember me", from the sign-in (RememberTokenRepository). */
+    public const REMEMBER_LIFETIME = 30 * 86400;
 
     /**
      * Wrong passwords tolerated when an open session asks for the password again

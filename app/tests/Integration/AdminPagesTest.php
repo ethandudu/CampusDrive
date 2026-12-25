@@ -1067,6 +1067,95 @@ final class AdminPagesTest extends TestCase
         $this->assertSame(0, (int) $this->db->query("SELECT COUNT(*) FROM promotions WHERE id = '{$this->promotionId}'")->fetchColumn());
     }
 
+    /** Signs in with "remember me" and returns the cookie of the device, or '' if it is not remembered. */
+    private function loginRemembered(string $email): string
+    {
+        $this->cookie = '';
+        [, $login] = $this->request('login.php');
+        preg_match('/name="csrf_token" value="([^"]+)"/', $login, $match);
+        [$headers] = $this->request('login.php', ['csrf_token' => $match[1], 'email' => $email, 'password' => 'Password123!', 'action' => 'login', 'remember' => '1']);
+        $this->assertStringContainsString('302', $headers[0]);
+        $cookies = array_values(array_filter($headers, static fn(string $h): bool => str_starts_with($h, 'Set-Cookie: campusdrive_remember=')));
+        if ($cookies === []) {
+            return '';
+        }
+        $this->assertMatchesRegularExpression('/^Set-Cookie: campusdrive_remember=[0-9a-f]{64}; .*Max-Age=2592000; path=\/; HttpOnly; SameSite=Lax$/i', $cookies[0]);
+        return explode(';', substr($cookies[0], strlen('Set-Cookie: ')))[0];
+    }
+
+    /** Whether a browser with only this cookie, so without any session, is signed in. The session is then in $this->cookie. */
+    private function isRemembered(string $device): bool
+    {
+        $this->cookie = $device;
+        [$headers] = $this->request('settings.php');
+        return !in_array('Location: login.php', $headers, true);
+    }
+
+    public function testARememberedDeviceStaysSignedInUntilSignOutOrPasswordChange(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        [, $adminEmail] = $this->createUser('admin');
+        $csrf = function (): string {
+            [, $page] = $this->request('settings.php');
+            $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match));
+            return $match[1];
+        };
+
+        $phone = $this->loginRemembered($email);
+        $stored = $this->db->prepare('SELECT token_hash FROM remember_tokens WHERE user_id = ?');
+        $stored->execute([$userId]);
+        $this->assertFalse($this->isRemembered('campusdrive_remember=' . $stored->fetchColumn()), 'What the database holds must not sign in.');
+        $laptop = $this->loginRemembered($email);
+        $this->assertTrue($this->isRemembered($phone));
+        $this->assertTrue($this->isRemembered($laptop));
+        // The login page sends a remembered device to its home page.
+        $this->cookie = $phone;
+        [$headers] = $this->request('login.php');
+        $this->assertStringContainsString('302', $headers[0]);
+
+        // Signing out forgets this device only.
+        $this->assertTrue($this->isRemembered($phone));
+        $token = $csrf();
+        $this->cookie .= '; ' . $phone;
+        $this->request('logout.php', ['csrf_token' => $token]);
+        $this->assertFalse($this->isRemembered($phone));
+        $this->assertTrue($this->isRemembered($laptop));
+
+        // A password change keeps the device it is made from, and forgets the others.
+        $phone = $this->loginRemembered($email);
+        $this->assertTrue($this->isRemembered($laptop));
+        $token = $csrf();
+        $this->cookie .= '; ' . $laptop;
+        $this->request('settings.php', ['csrf_token' => $token, 'action' => 'change_password', 'current_password' => 'Password123!',
+            'new_password' => 'Another-Pass-456!', 'confirm_password' => 'Another-Pass-456!']);
+        $this->assertFalse($this->isRemembered($phone));
+        $this->assertTrue($this->isRemembered($laptop));
+
+        // Any other change of the password, such as a reset by email, forgets them all.
+        $this->db->prepare('UPDATE users SET password = ? WHERE id = ?')->execute([password_hash('Password123!', PASSWORD_DEFAULT), $userId]);
+        $this->assertFalse($this->isRemembered($laptop));
+
+        // Become an administrator, or expired.
+        $phone = $this->loginRemembered($email);
+        $this->db->prepare("UPDATE users SET role = 'admin' WHERE id = ?")->execute([$userId]);
+        $this->assertFalse($this->isRemembered($phone));
+        $this->db->prepare("UPDATE users SET role = 'student' WHERE id = ?")->execute([$userId]);
+        $phone = $this->loginRemembered($email);
+        $this->db->prepare('UPDATE remember_tokens SET expires_at = ? WHERE user_id = ?')->execute([time() - 1, $userId]);
+        $this->assertFalse($this->isRemembered($phone));
+        $this->assertSame('', $this->loginRemembered($adminEmail), 'An administrator is never remembered.');
+
+        // Someone else signing in on a remembered device replaces the account remembered there.
+        $phone = $this->loginRemembered($email);
+        [, $otherEmail] = $this->createUser('student');
+        $this->assertTrue($this->isRemembered($phone));
+        [, $login] = $this->request('login.php?activated=0'); // a message: the form is shown even when signed in
+        $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $login, $match));
+        $this->cookie .= '; ' . $phone;
+        $this->request('login.php', ['csrf_token' => $match[1], 'email' => $otherEmail, 'password' => 'Password123!', 'action' => 'login']);
+        $this->assertFalse($this->isRemembered($phone));
+    }
+
     /** Who did what, readable after the deletion of the account or the promotion concerned. */
     public function testSensitiveActionsAreLogged(): void
     {

@@ -1,9 +1,13 @@
 <?php
 
+use CampusDrive\Infrastructure\Database\LogRepository;
+use CampusDrive\Infrastructure\Database\RememberTokenRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Session\SessionPolicy;
 
 require_once __DIR__ . '/db.php';
+
+const REMEMBER_COOKIE = 'campusdrive_remember';
 
 /**
  * Opens an authenticated session for a user row (as returned by UserRepository).
@@ -47,8 +51,75 @@ function clearFailedReauthentications(): void
     unset($_SESSION['reauth_failures']);
 }
 
+/** The token of the "remember me" cookie, if the browser sent a well-formed one. */
+function rememberToken(): ?string
+{
+    $token = $_COOKIE[REMEMBER_COOKIE] ?? null;
+
+    return is_string($token) && preg_match('/^[0-9a-f]{64}$/D', $token) === 1 ? $token : null;
+}
+
+function sendRememberCookie(string $value, int $expires): void
+{
+    $params = session_get_cookie_params();
+    setcookie(REMEMBER_COOKIE, $value, [
+        'expires' => $expires,
+        'path' => $params['path'],
+        'domain' => $params['domain'],
+        'secure' => $params['secure'],
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+/**
+ * Keeps this device signed in for SessionPolicy::REMEMBER_LIFETIME (never for an administrator).
+ *
+ * @param array{id: string, role: string, password: string} $user
+ */
+function rememberDevice(array $user): void
+{
+    $token = (new RememberTokenRepository())->create($user);
+    if ($token !== null) {
+        sendRememberCookie($token, time() + SessionPolicy::REMEMBER_LIFETIME);
+    }
+}
+
+function forgetDevice(): void
+{
+    if (!isset($_COOKIE[REMEMBER_COOKIE])) {
+        return;
+    }
+    $token = rememberToken();
+    if ($token !== null) {
+        (new RememberTokenRepository())->delete($token);
+    }
+    unset($_COOKIE[REMEMBER_COOKIE]);
+    sendRememberCookie('', time() - 42000);
+}
+
+/** Opens a session for the account this device remembers, if any. */
+function resumeRememberedSession(): void
+{
+    $token = rememberToken();
+    if ($token === null) {
+        return;
+    }
+    $user = (new RememberTokenRepository())->findUser($token);
+    if ($user === null) {
+        forgetDevice();
+        return;
+    }
+    startAuthenticatedSession($user);
+    $_SESSION['locale'] = $user['language'];
+    (new UserRepository())->recordLogin((string) $user['id']);
+    (new LogRepository())->log(LogRepository::ACTION_LOGIN_REMEMBERED, true, (string) $user['id']);
+}
+
+/** Signs out for good: the device is forgotten too. */
 function destroySession(): void
 {
+    forgetDevice();
     $_SESSION = [];
 
     if (ini_get('session.use_cookies')) {
@@ -98,5 +169,9 @@ if (session_status() === PHP_SESSION_NONE) {
             $_SESSION = [];
             session_regenerate_id(true);
         }
+    }
+
+    if (!isset($_SESSION['user_id'])) {
+        resumeRememberedSession();
     }
 }

@@ -1,6 +1,7 @@
 <?php
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
+use CampusDrive\Infrastructure\Database\RememberTokenRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Security\PasswordPolicy;
 
@@ -95,7 +96,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
         $error = t('current_password_incorrect');
     } else {
         // The new hash invalidates every other session of this user; keep only the current device signed in.
-        startAuthenticatedSession($userRepository->getSessionState((string) $_SESSION['user_id']));
+        $state = $userRepository->getSessionState((string) $_SESSION['user_id']);
+        startAuthenticatedSession($state);
+        (new RememberTokenRepository())->keepOnly($state, rememberToken() ?? '');
 
         (new LogRepository())->log(LogRepository::ACTION_PASSWORD_CHANGED, true, (string) $_SESSION['user_id']);
         $passwordChangedEmail = passwordChangedEmailTemplate();
@@ -114,7 +117,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'revok
         $error = t('current_password_incorrect');
     } else {
         // Other sessions are bound to the previous hash; only this one is reopened with the new hash.
-        startAuthenticatedSession($userRepository->getSessionState((string) $_SESSION['user_id']));
+        $state = $userRepository->getSessionState((string) $_SESSION['user_id']);
+        startAuthenticatedSession($state);
+        (new RememberTokenRepository())->keepOnly($state, rememberToken() ?? '');
         (new LogRepository())->log(LogRepository::ACTION_SESSIONS_REVOKED, true, (string) $_SESSION['user_id']);
         $success = t('sessions_revoked');
     }
