@@ -46,7 +46,7 @@ if ($headerPromotion !== null) {
 ?>
 <nav class="navbar navbar-dark <?= $headerColour ?> mb-4 shadow" id="app-header">
     <div class="container">
-        <span class="navbar-brand mb-0 h1"><?= $headerEscape($headerTitle) ?><?php if ($headerPromotion !== null): ?> · <?= $headerEscape($headerPlain($headerPromotion['name'])) ?><?php endif; ?></span>
+        <span class="navbar-brand mb-0 h1 text-wrap"><?= $headerEscape($headerTitle) ?><?php if ($headerPromotion !== null): ?> · <?= $headerEscape($headerPlain($headerPromotion['name'])) ?><?php endif; ?></span>
         <img src="assets/img/campusdrivewhite.webp" alt="Logo" class="img-fluid" style="max-height: 50px;">
         <div class="d-flex flex-wrap gap-2 align-items-center">
             <?php if ($headerOthers): ?>
