@@ -4,19 +4,27 @@ on:
   push:
     branches: [dev]
   pull_request:
-    branches: [main, beta]
+    branches: [main, beta, dev]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Actions are pinned to a commit: a tag can be moved by their author. Dependabot updates them.
 
 jobs:
   lint:
     name: PHP Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.5'
 
@@ -25,14 +33,35 @@ jobs:
           find app -name '*.php' -not -path 'app/vendor/*' -print0 \
             | xargs -0 -n1 php -l
 
+  audit:
+    name: Composer audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.5'
+          coverage: none
+
+      - name: Look for known vulnerabilities in the locked dependencies
+        working-directory: app
+        run: composer audit --locked --abandoned=report
+
   test:
     name: PHPUnit
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: lint
 
     services:
       mariadb:
-        image: mariadb:12
+        image: mariadb:12.3
         env:
           MYSQL_ROOT_PASSWORD: rootpassword
           MYSQL_DATABASE: campusdrive_test
@@ -70,13 +99,21 @@ jobs:
       S3_BUCKET_QUARANTINE: ci-quarantine
       # Emptied and rebuilt by MigrationTest
       MIGRATION_TEST_DB_NAME: campusdrive_migration_test
+      # AdminPagesTest browses the site started below
+      ADMIN_TEST_BASE_URL: http://127.0.0.1:8000
+      ADMIN_TEST_DB_HOST: 127.0.0.1
+      ADMIN_TEST_DB_NAME: campusdrive_test
+      ADMIN_TEST_DB_USER: campususer
+      ADMIN_TEST_DB_PASSWORD: campuspassword
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.5'
           extensions: pdo, pdo_mysql, gd, zip
@@ -96,6 +133,18 @@ jobs:
         working-directory: app
         run: composer install --prefer-dist --no-progress --no-interaction
 
+      - name: Start the site
+        working-directory: app
+        env:
+          PHP_CLI_SERVER_WORKERS: 4
+        run: |
+          php -S 127.0.0.1:8000 > "$RUNNER_TEMP/site.log" 2>&1 &
+          curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-connrefused --output /dev/null http://127.0.0.1:8000/login.php
+
       - name: Run PHPUnit
         working-directory: app
         run: vendor/bin/phpunit --display-deprecations
+
+      - name: Show the errors of the site
+        if: failure()
+        run: grep -vE 'Accepted|Closing|\[200\]|\[302\]' "$RUNNER_TEMP/site.log" | tail -n 100
