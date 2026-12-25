@@ -175,7 +175,7 @@ final class MembershipRepositoryTest extends TestCase
         $this->assertFalse($this->memberships->isMember($promotion, $member));
     }
 
-    public function testAmbassadorEmailsLeaveOutTheGivenUsers(): void
+    public function testAmbassadorAccountsLeaveOutTheGivenUsers(): void
     {
         $promotion = $this->promotion('Ambassador emails');
         $first = $this->user();
@@ -192,10 +192,11 @@ final class MembershipRepositoryTest extends TestCase
             return (string) $email->fetchColumn();
         };
 
-        $all = $this->memberships->ambassadorEmails($promotion);
+        $all = array_column($this->memberships->ambassadorAccounts($promotion), 'email');
         $this->assertEqualsCanonicalizing([$emailOf($first), $emailOf($second), $emailOf($third)], $all);
         // The new ambassador and the one who appointed them are not told.
-        $this->assertSame([$emailOf($second)], $this->memberships->ambassadorEmails($promotion, [$first, $third]));
+        $this->pdo->prepare("UPDATE users SET language = 'en' WHERE id = ?")->execute([$second]);
+        $this->assertSame([['id' => $second, 'email' => $emailOf($second), 'language' => 'en']], $this->memberships->ambassadorAccounts($promotion, [$first, $third]));
     }
 
     public function testSettingTheSameRoleChangesNothing(): void

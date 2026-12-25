@@ -13,7 +13,7 @@ require_once 'utils/access.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
 require_once 'utils/mail.php';
-require_once 'utils/emailTemplates/password_changed.php';
+require_once 'utils/emails.php';
 
 if (!isset($_SESSION['user_id'])) { header('Location: login.php'); exit; }
 if (empty($_SESSION['csrf_token'])) {
@@ -101,8 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
         (new RememberTokenRepository())->keepOnly($state, rememberToken() ?? '');
 
         (new LogRepository())->log(LogRepository::ACTION_PASSWORD_CHANGED, true, (string) $_SESSION['user_id']);
-        $passwordChangedEmail = passwordChangedEmailTemplate();
-        (new Mailer())->sendMail($user['email'], $passwordChangedEmail['subject'], $passwordChangedEmail['body']);
+        sendUserEmail($user, 'password_changed');
 
         $success = t('password_change_success');
     }

@@ -10,6 +10,7 @@
 use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\RetentionRepository;
+use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Queue\CleanupJobHandler;
 use CampusDrive\Infrastructure\Queue\DatabaseJobQueue;
 use CampusDrive\Infrastructure\Queue\DeleteObjectJobHandler;
@@ -25,9 +26,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once __DIR__ . '/../utils/db.php';
-require_once __DIR__ . '/../utils/mail.php';
-require_once __DIR__ . '/../utils/emailTemplates/file_infected.php';
-require_once __DIR__ . '/../utils/emailTemplates/inactive_account_warning.php';
+require_once __DIR__ . '/../utils/emails.php';
 
 $options = getopt('', ['max-jobs::', 'max-seconds::']);
 $maxJobs = max(1, (int) ($options['max-jobs'] ?? 500));
@@ -42,22 +41,15 @@ $notify = static function (array $file, string $verdict) use ($db): void {
     if ($verdict !== 'infected' || $file['user_id'] === null) {
         return;
     }
-    $stmt = $db->prepare('SELECT email FROM users WHERE id = ?');
-    $stmt->execute([$file['user_id']]);
-    $email = $stmt->fetchColumn();
-    if ($email) {
-        $mail = fileInfectedEmailTemplate((string) $file['original_name']);
-        (new Mailer())->sendMail($email, $mail['subject'], $mail['body']);
-    }
+    sendUserEmail((new UserRepository($db))->getUserDetails((string) $file['user_id']), 'file_infected', ['fileName' => (string) $file['original_name']]);
 };
 
 $handlers = [
     new ScanJobHandler($db, $storage, ClamAvScanner::fromEnvironment(), $notify),
     new DeleteObjectJobHandler($storage),
     new CleanupJobHandler($db, $storage, $queue, retention: new RetentionRepository($db),
-        warnInactiveAccount: static function (string $email, string $deletionDate): void {
-            $mail = inactiveAccountWarningEmailTemplate($deletionDate, rtrim(APP_BASE_URL, '/') . '/login.php');
-            (new Mailer())->sendMail(html_entity_decode($email, ENT_QUOTES, 'UTF-8'), $mail['subject'], $mail['body']);
+        warnInactiveAccount: static function (array $account, string $deletionDate): void {
+            sendUserEmail($account, 'inactive_account_warning', ['date' => $deletionDate, 'link' => rtrim(APP_BASE_URL, '/') . '/login.php']);
         }),
 ];
 

@@ -18,11 +18,8 @@ require_once 'utils/session.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
 require_once 'dCaptcha/captcha.php';
-require_once 'utils/mail.php';
 require_once 'utils/config.php';
-require_once 'utils/emailTemplates/welcome.php';
-require_once 'utils/emailTemplates/activate_account.php';
-require_once 'utils/emailTemplates/account_exists.php';
+require_once 'utils/emails.php';
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -121,8 +118,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($userRepository->isEmailRegistered($email)) {
                 $logRepository->logRegister(false, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
                 if ($limits->hit('register_address', $email, RateLimitRepository::EMAIL_WINDOW) <= RateLimitRepository::EMAIL_ADDRESS_MAX) {
-                    $accountExistsEmail = accountExistsEmailTemplate($email, rtrim(APP_BASE_URL, '/') . '/login.php');
-                    (new Mailer)->sendMail(strtolower($email), $accountExistsEmail['subject'], $accountExistsEmail['body']);
+                    $plainEmail = html_entity_decode($email, ENT_QUOTES, 'UTF-8');
+                    $ownerId = $userRepository->findIdByEmail($plainEmail);
+                    sendUserEmail($ownerId === null ? null : $userRepository->getUserDetails($ownerId), 'account_exists',
+                        ['email' => $plainEmail, 'link' => rtrim(APP_BASE_URL, '/') . '/login.php']);
                 }
                 header('Location: login.php?registered=' . ($invited ? '1' : '2'));
                 exit;
@@ -145,15 +144,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw $e;
                 }
                 $logRepository->logRegister(true, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
-                $welcomeEmail = welcomeEmailTemplate($email);
-                (new Mailer)->sendMail(strtolower($email), $welcomeEmail['subject'], $welcomeEmail['body']);
+                sendUserEmail($userRepository->getUserDetails($user['id']), 'welcome', ['email' => html_entity_decode($email, ENT_QUOTES, 'UTF-8')]);
                 header("Location: login.php?registered=1");
             } else {
                 $user = $userRepository->createUser($email, $password, language: locale());
                 $logRepository->logRegister(true, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
                 $activationLink = rtrim(APP_BASE_URL, '/') . '/activate.php?token=' . urlencode((string) $user['activation_token']);
-                $activationEmail = activateAccountEmailTemplate($email, $activationLink);
-                (new Mailer)->sendMail($email, $activationEmail['subject'], $activationEmail['body']);
+                sendUserEmail($userRepository->getUserDetails($user['id']), 'activate_account',
+                    ['email' => html_entity_decode($email, ENT_QUOTES, 'UTF-8'), 'link' => $activationLink]);
                 header("Location: login.php?registered=2");
             }
             exit;

@@ -22,7 +22,7 @@ final class CleanupJobHandler implements JobHandler
         private readonly DatabaseJobQueue $queue,
         private readonly int $keepDays = 7,
         private readonly ?RetentionRepository $retention = null,
-        /** @var (\Closure(string, string): void)|null sends the inactivity warning; null skips the accounts */
+        /** @var (\Closure(array, string): void)|null sends the inactivity warning; null skips the accounts */
         private readonly ?\Closure $warnInactiveAccount = null,
     ) {
     }

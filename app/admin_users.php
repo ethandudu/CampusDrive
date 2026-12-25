@@ -10,7 +10,7 @@ require_once 'utils/db.php';
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
 require_once 'utils/mail.php';
-require_once 'utils/emailTemplates/password_reset.php';
+require_once 'utils/emails.php';
 require_once 'utils/mfa_reset.php';
 require_once 'utils/admin_memberships.php';
 
@@ -93,8 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new InvalidArgumentException('admin_record_missing');
             }
             $link = rtrim(APP_BASE_URL, '/') . '/reset_password.php?token=' . urlencode($token);
-            $template = passwordResetEmailTemplate($link);
-            $sent = (bool) (new Mailer())->sendMail(html_entity_decode($accountEmail, ENT_QUOTES, 'UTF-8'), $template['subject'], $template['body']);
+            $sent = sendUserEmail($users->getUserDetails($userId), 'password_reset', ['link' => $link]);
             $logs->logChange(LogRepository::ACTION_PASSWORD_RESET_SENT, $adminId, ['account' => $accountEmail . ' (' . $userId . ')'], $sent);
             if (!$sent) {
                 throw new RuntimeException('admin_mail_failed');

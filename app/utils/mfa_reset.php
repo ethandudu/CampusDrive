@@ -3,8 +3,7 @@
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MfaRepository;
 
-require_once __DIR__ . '/mail.php';
-require_once __DIR__ . '/emailTemplates/mfa_changed.php';
+require_once __DIR__ . '/emails.php';
 
 /**
  * Removes the app, passkeys and recovery codes of an account, and tells its owner.
@@ -19,7 +18,6 @@ function resetMfa(array $user, ?string $adminId): bool
         return false;
     }
     (new LogRepository())->logChange(LogRepository::ACTION_MFA_RESET, $adminId, ['account' => $user['email'] . ' (' . $user['id'] . ')']);
-    $message = mfaChangedEmailTemplate('reset');
-    (new Mailer())->sendMail(html_entity_decode((string) $user['email'], ENT_QUOTES, 'UTF-8'), $message['subject'], $message['body']);
+    sendUserEmail($user, 'mfa_changed', ['event' => 'reset']);
     return true;
 }

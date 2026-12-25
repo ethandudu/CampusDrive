@@ -147,8 +147,9 @@ final class RetentionRepositoryTest extends TestCase
         $member->execute([$pending, $accounts['lead'][0]]);
 
         $sent = [];
-        (new RetentionRepository($this->pdo))->purgeInactiveAccounts(function (string $email, string $date) use (&$sent): void {
-            $sent[$email] = $date;
+        (new RetentionRepository($this->pdo))->purgeInactiveAccounts(function (array $account, string $date) use (&$sent): void {
+            $this->assertSame('fr', $account['language']);
+            $sent[$account['email']] = $date;
         });
 
         $exists = $this->pdo->prepare('SELECT inactivity_warned_at IS NOT NULL FROM users WHERE id = ?');
@@ -178,8 +179,8 @@ final class RetentionRepositoryTest extends TestCase
 
         // A second run sends nothing new; signing in voids the warning.
         $again = [];
-        (new RetentionRepository($this->pdo))->purgeInactiveAccounts(function (string $email) use (&$again): void {
-            $again[] = $email;
+        (new RetentionRepository($this->pdo))->purgeInactiveAccounts(function (array $account) use (&$again): void {
+            $again[] = $account['email'];
         });
         $this->assertSame([], array_values(array_intersect($again, array_column($accounts, 1))));
         (new \CampusDrive\Infrastructure\Database\UserRepository($this->pdo))->recordLogin($accounts['due'][0]);

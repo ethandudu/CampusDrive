@@ -9,8 +9,7 @@ use CampusDrive\Infrastructure\Session\SessionPolicy;
 require_once __DIR__ . '/session.php';
 require_once __DIR__ . '/access.php';
 require_once __DIR__ . '/i18n.php';
-require_once __DIR__ . '/mail.php';
-require_once __DIR__ . '/emailTemplates/login_code.php';
+require_once __DIR__ . '/emails.php';
 
 /*
  * A sign-in in two steps: the password (login.php), then a passkey or a code of the authentication app if
@@ -56,8 +55,7 @@ function sendLoginCode(array $user): ?bool
     if ($code === null) {
         return null;
     }
-    $email = loginCodeEmailTemplate($code, intdiv(LoginCodeRepository::LIFETIME, 60));
-    $sent = (bool) (new Mailer())->sendMail(html_entity_decode((string) $user['email'], ENT_QUOTES, 'UTF-8'), $email['subject'], $email['body']);
+    $sent = sendUserEmail($user, 'login_code', ['code' => $code, 'minutes' => intdiv(LoginCodeRepository::LIFETIME, 60)]);
     if (!$sent) {
         $codes->delete((string) $user['id']); // never received: another one can be asked at once
     }

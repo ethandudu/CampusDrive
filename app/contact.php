@@ -6,8 +6,7 @@ require_once 'utils/session.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
 require_once 'dCaptcha/captcha.php';
-require_once 'utils/mail.php';
-require_once 'utils/emailTemplates/contact_notification.php';
+require_once 'utils/emails.php';
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -41,8 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         || $limits->hit('contact_network', RateLimitRepository::network(), RateLimitRepository::EMAIL_WINDOW) > RateLimitRepository::CONTACT_NETWORK_MAX) {
         $error = 'Trop de messages envoyés. Réessayez dans une heure, ou écrivez-nous directement à ' . MAIL_FROM . '.';
     } else {
-        $contactEmail = contactNotificationEmailTemplate($name, $email, $subject, $content);
-        if ((new Mailer())->sendMail(MAIL_FROM, $contactEmail['subject'], $contactEmail['body'])) {
+        if (sendEmail(MAIL_FROM, DEFAULT_LOCALE, 'contact_notification', ['name' => $name, 'email' => $email, 'subject' => $subject, 'message' => $content])) {
             $message = 'Votre message a bien été envoyé. Nous vous répondrons dans les meilleurs délais.';
             $name = $email = $subject = $content = '';
         } else {

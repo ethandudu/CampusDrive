@@ -5,11 +5,8 @@ use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 
-require_once __DIR__ . '/mail.php';
+require_once __DIR__ . '/emails.php';
 require_once __DIR__ . '/ambassador_notifications.php';
-require_once __DIR__ . '/emailTemplates/membership_added.php';
-require_once __DIR__ . '/emailTemplates/membership_removed.php';
-require_once __DIR__ . '/emailTemplates/ambassador_role_removed.php';
 
 /*
  * Administrator operations on memberships, used by admin_promotion.php and admin_users.php: each one changes
@@ -25,10 +22,10 @@ function adminAddMember(string $promotionId, string $userId, string $role): void
         notifyAmbassadorAppointment($promotionId, $userId, null);
         return;
     }
-    adminMembershipMail($userId, membershipAddedEmailTemplate(
-        adminMembershipPromotionName($promotionId),
-        rtrim(APP_BASE_URL, '/') . '/student.php?promotion=' . urlencode($promotionId)
-    ));
+    sendUserEmail((new UserRepository())->getUserDetails($userId), 'membership_added', [
+        'promotion' => adminMembershipPromotionName($promotionId),
+        'link' => rtrim(APP_BASE_URL, '/') . '/student.php?promotion=' . urlencode($promotionId),
+    ]);
 }
 
 function adminSetRole(string $promotionId, string $userId, string $role): void
@@ -43,7 +40,7 @@ function adminSetRole(string $promotionId, string $userId, string $role): void
     if ($role === MembershipRepository::ROLE_AMBASSADOR) {
         notifyAmbassadorAppointment($promotionId, $userId, null);
     } else {
-        adminMembershipMail($userId, ambassadorRoleRemovedEmailTemplate(adminMembershipPromotionName($promotionId)));
+        sendUserEmail((new UserRepository())->getUserDetails($userId), 'ambassador_role_removed', ['promotion' => adminMembershipPromotionName($promotionId)]);
     }
 }
 
@@ -51,7 +48,8 @@ function adminRemoveMember(string $promotionId, string $userId): void
 {
     (new MembershipRepository())->removeMemberForAdmin($promotionId, $userId);
     (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_REMOVED, adminMembershipActor(), $promotionId, $userId);
-    adminMembershipMail($userId, membershipRemovedEmailTemplate(adminMembershipPromotionName($promotionId), byAdministrator: true));
+    sendUserEmail((new UserRepository())->getUserDetails($userId), 'membership_removed',
+        ['promotion' => adminMembershipPromotionName($promotionId), 'byAdministrator' => true]);
 }
 
 function adminMembershipActor(): ?string
@@ -62,13 +60,4 @@ function adminMembershipActor(): ?string
 function adminMembershipPromotionName(string $promotionId): string
 {
     return html_entity_decode((string) ((new PromotionRepository())->getPromotionDetails($promotionId)['name'] ?? ''), ENT_QUOTES, 'UTF-8');
-}
-
-/** @param array{subject: string, body: string} $template */
-function adminMembershipMail(string $userId, array $template): void
-{
-    $account = (new UserRepository())->getUserDetails($userId);
-    if ($account !== null) {
-        (new Mailer())->sendMail(html_entity_decode((string) $account['email'], ENT_QUOTES, 'UTF-8'), $template['subject'], $template['body']);
-    }
 }

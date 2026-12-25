@@ -50,7 +50,7 @@ final class RetentionRepository extends DatabaseRepository
      * even if the worker did not run for a while: the person always has that time to sign in. Inactivity
      * counts from the last sign-in, or from the creation for an account that never signed in.
      *
-     * @param callable(string $email, string $deletionDate): void $warn sends the warning (email as stored)
+     * @param callable(array{id: string, email: string, language: string} $account, string $deletionDate): void $warn sends the warning
      * @return array{warned: int, deleted: int}
      */
     public function purgeInactiveAccounts(callable $warn): array
@@ -58,7 +58,7 @@ final class RetentionRepository extends DatabaseRepository
         $connection = $this->connection();
         $lastActivity = 'COALESCE(last_login_at, created_at)';
         $candidates = $connection->query(
-            "SELECT id, email FROM users
+            "SELECT id, email, language FROM users
              WHERE role <> 'admin' AND activation_token IS NULL AND inactivity_warned_at IS NULL
                AND $lastActivity < NOW() - INTERVAL " . self::INACTIVE_ACCOUNT_MONTHS . ' MONTH + INTERVAL ' . self::INACTIVITY_WARNING_DAYS . ' DAY
              LIMIT ' . self::ACCOUNT_BATCH
@@ -69,7 +69,7 @@ final class RetentionRepository extends DatabaseRepository
         foreach ($candidates as $account) {
             $claim->execute([$account['id']]);
             if ($claim->rowCount() === 1) {
-                $warn((string) $account['email'], date('Y-m-d', time() + self::INACTIVITY_WARNING_DAYS * 86400));
+                $warn($account, date('Y-m-d', time() + self::INACTIVITY_WARNING_DAYS * 86400));
                 $warned++;
             }
         }

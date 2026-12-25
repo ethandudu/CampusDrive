@@ -74,25 +74,19 @@ final class MembershipRepository extends DatabaseRepository
     }
 
     /**
-     * Addresses of the promotion's ambassadors, except the given users.
+     * The promotion's ambassadors, except the given users: what it takes to write to them.
      *
      * @param list<string> $exceptUserIds
-     * @return list<string>
+     * @return list<array{id: string, email: string, language: string}>
      */
-    public function ambassadorEmails(string $promotionId, array $exceptUserIds = []): array
+    public function ambassadorAccounts(string $promotionId, array $exceptUserIds = []): array
     {
         $stmt = $this->connection()->prepare(
-            "SELECT u.id, u.email FROM promotion_members m JOIN users u ON u.id = m.user_id
+            "SELECT u.id, u.email, u.language FROM promotion_members m JOIN users u ON u.id = m.user_id
              WHERE m.promotion_id = ? AND m.role = 'ambassador' ORDER BY u.email"
         );
         $stmt->execute([$promotionId]);
-        $emails = [];
-        foreach ($stmt->fetchAll() as $row) {
-            if (!in_array((string) $row['id'], $exceptUserIds, true)) {
-                $emails[] = (string) $row['email'];
-            }
-        }
-        return $emails;
+        return array_values(array_filter($stmt->fetchAll(), static fn(array $row): bool => !in_array((string) $row['id'], $exceptUserIds, true)));
     }
 
     public function countAmbassadors(string $promotionId): int

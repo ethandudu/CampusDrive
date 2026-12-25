@@ -4,9 +4,7 @@ use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 
-require_once __DIR__ . '/mail.php';
-require_once __DIR__ . '/emailTemplates/ambassador_appointed.php';
-require_once __DIR__ . '/emailTemplates/ambassador_added.php';
+require_once __DIR__ . '/emails.php';
 
 /**
  * Emails sent once a member has become an ambassador of a promotion, by an ambassador or an administrator:
@@ -24,13 +22,10 @@ function notifyAmbassadorAppointment(string $promotionId, string $newAmbassadorI
     $newEmail = html_entity_decode((string) $newAmbassador['email'], ENT_QUOTES, 'UTF-8');
     $areaLink = rtrim(APP_BASE_URL, '/') . '/ambassador.php?promotion=' . urlencode($promotionId);
 
-    // One Mailer per message: Mailer::sendMail() adds its recipient to the ones already set.
-    $appointed = ambassadorAppointedEmailTemplate($promotionName, $areaLink);
-    (new Mailer())->sendMail($newEmail, $appointed['subject'], $appointed['body']);
+    sendUserEmail($newAmbassador, 'ambassador_appointed', ['promotion' => $promotionName, 'link' => $areaLink]);
 
-    $added = ambassadorAddedEmailTemplate($promotionName, $newEmail, $areaLink);
     $excluded = array_filter([$newAmbassadorId, $appointedBy], static fn(?string $id): bool => $id !== null);
-    foreach ((new MembershipRepository())->ambassadorEmails($promotionId, $excluded) as $email) {
-        (new Mailer())->sendMail(html_entity_decode($email, ENT_QUOTES, 'UTF-8'), $added['subject'], $added['body']);
+    foreach ((new MembershipRepository())->ambassadorAccounts($promotionId, $excluded) as $ambassador) {
+        sendUserEmail($ambassador, 'ambassador_added', ['promotion' => $promotionName, 'email' => $newEmail, 'link' => $areaLink]);
     }
 }

@@ -13,8 +13,7 @@ $userRepository = new UserRepository();
 $promotionRepository = new PromotionRepository();
 $fileRepository = new FileRepository();
 require_once 'utils/mail.php';
-require_once 'utils/emailTemplates/promotion_activated.php';
-require_once 'utils/emailTemplates/promotion_rejected.php';
+require_once 'utils/emails.php';
 
 // Check permissions: only admin can access this page
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
@@ -39,11 +38,8 @@ if (isset($_POST['approve_promo_id'])) {
         (new LogRepository())->logChange(LogRepository::ACTION_PROMOTION_APPROVED, (string) $_SESSION['user_id'],
             ['promotion' => ($promo_to_activate['name'] ?? '') . ' (' . $promo_id . ')']);
         if ($promo_to_activate && !empty($promo_to_activate['created_by'])) {
-            $requester = $userRepository->getUserDetails((string) $promo_to_activate['created_by']);
-            if ($requester && !empty($requester['email'])) {
-                $activationEmail = promotionActivatedEmailTemplate($promo_to_activate['name']);
-                (new Mailer())->sendMail($requester['email'], $activationEmail['subject'], $activationEmail['body']);
-            }
+            sendUserEmail($userRepository->getUserDetails((string) $promo_to_activate['created_by']), 'promotion_activated',
+                ['promotion' => html_entity_decode((string) $promo_to_activate['name'], ENT_QUOTES, 'UTF-8')]);
         }
         $success = t('promotion_activated');
     } catch (InvalidArgumentException $e) {
@@ -65,11 +61,8 @@ if (isset($_POST['reject_promo_id'])) {
         (new LogRepository())->logChange(LogRepository::ACTION_PROMOTION_REJECTED, (string) $_SESSION['user_id'],
             ['promotion' => $promo_to_reject['name'] . ' (' . $promo_id . ')']);
         if (!empty($promo_to_reject['created_by'])) {
-            $requester = $userRepository->getUserDetails((string) $promo_to_reject['created_by']);
-            if ($requester && !empty($requester['email'])) {
-                $rejectionEmail = promotionRejectedEmailTemplate($promo_to_reject['name'], $reason);
-                (new Mailer())->sendMail($requester['email'], $rejectionEmail['subject'], $rejectionEmail['body']);
-            }
+            sendUserEmail($userRepository->getUserDetails((string) $promo_to_reject['created_by']), 'promotion_rejected',
+                ['promotion' => html_entity_decode((string) $promo_to_reject['name'], ENT_QUOTES, 'UTF-8'), 'message' => $reason]);
         }
         $success = t('promotion_rejected');
     }

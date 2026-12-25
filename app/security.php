@@ -11,10 +11,9 @@ require_once 'utils/session.php';
 require_once 'utils/access.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
-require_once 'utils/mail.php';
+require_once 'utils/emails.php';
 require_once 'utils/passkeys.php';
 require_once 'utils/qr_code.php';
-require_once 'utils/emailTemplates/mfa_changed.php';
 
 /*
  * The second factor of the signed-in account: authentication app, passkeys and recovery codes. Every change takes
@@ -49,10 +48,9 @@ $success = match ($_GET['success'] ?? '') {
 $error = '';
 $recoveryCodes = null;
 
-$notify = static function (string $action, string $event) use ($userId, $email): void {
+$notify = static function (string $action, string $event) use ($userId, $user): void {
     (new LogRepository())->log($action, true, $userId);
-    $message = mfaChangedEmailTemplate($event);
-    (new Mailer())->sendMail($email, $message['subject'], $message['body']);
+    sendUserEmail($user, 'mfa_changed', ['event' => $event]);
 };
 /** Checks the password, and the code or passkey of an account that has one. Returns the error to show, or ''. */
 $refusal = static function () use ($users, $mfa, $userId): string {

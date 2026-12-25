@@ -10,7 +10,6 @@ require_once 'utils/session.php';
 require_once 'utils/input.php';
 require_once 'utils/sign_in.php';
 require_once 'utils/passkeys.php';
-require_once 'utils/emailTemplates/mfa_changed.php';
 
 /*
  * Second step of the sign-in. With an authentication app or a passkey: one of them, or a recovery code; never an
@@ -60,8 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $method = $mfa->consume((string) $user['id'], inputString($_POST, 'code'), $locked);
         if ($method === 'recovery') {
             (new LogRepository())->log(LogRepository::ACTION_RECOVERY_CODE_USED, true, (string) $user['id']);
-            $message = mfaChangedEmailTemplate('recovery_used');
-            (new Mailer())->sendMail(html_entity_decode((string) $user['email'], ENT_QUOTES, 'UTF-8'), $message['subject'], $message['body']);
+            sendUserEmail($user, 'mfa_changed', ['event' => 'recovery_used']);
         }
         if ($method !== null) {
             completeSignIn($user, $signIn['remember'], $signIn['return_path']);

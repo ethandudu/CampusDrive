@@ -10,7 +10,7 @@ require_once 'utils/i18n.php';
 require_once 'utils/input.php';
 require_once 'utils/captcha.php';
 require_once 'utils/mail.php';
-require_once 'utils/emailTemplates/password_reset.php';
+require_once 'utils/emails.php';
 
 serveCaptchaImage();
 
@@ -54,8 +54,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         (new LogRepository())->logPasswordResetRequest($email);
         if ($accountEmail !== null) {
             $resetLink = rtrim(APP_BASE_URL, '/') . '/reset_password.php?token=' . urlencode($token);
-            $emailTemplate = passwordResetEmailTemplate($resetLink);
-            (new Mailer())->sendMail($accountEmail, $emailTemplate['subject'], $emailTemplate['body']);
+            sendUserEmail($users->getUserDetails($account), 'password_reset', ['link' => $resetLink]);
         }
     }
 
