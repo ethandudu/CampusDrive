@@ -451,6 +451,7 @@ final class UserRepository extends DatabaseRepository
                 $stmt->execute([$storedEmail, $userId]);
                 $stmt = $connection->prepare('DELETE FROM password_reset_tokens WHERE user_id = ?');
                 $stmt->execute([$userId]);
+                (new LoginCodeRepository($connection))->delete($userId);
             }
             $connection->commit();
             return true;

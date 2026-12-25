@@ -153,6 +153,15 @@ CREATE TABLE remember_tokens (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- Codes sent by email to confirm a sign-in (LoginCodeRepository).
+CREATE TABLE login_codes (
+    user_id UUID PRIMARY KEY,
+    code_hash VARCHAR(255) NOT NULL,
+    expires_at BIGINT NOT NULL,
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
 CREATE TABLE settings (
     setting_key VARCHAR(255) UNIQUE NOT NULL PRIMARY KEY ,
     value TEXT NOT NULL

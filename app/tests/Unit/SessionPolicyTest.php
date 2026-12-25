@@ -112,7 +112,7 @@ final class SessionPolicyTest extends TestCase
     {
         $root = dirname(__DIR__, 2);
 
-        $this->assertStringContainsString('startAuthenticatedSession($user)', (string) file_get_contents($root . '/login.php'));
+        $this->assertStringContainsString('startAuthenticatedSession($user)', (string) file_get_contents($root . '/utils/sign_in.php'));
         $this->assertStringContainsString('startAuthenticatedSession(', (string) file_get_contents($root . '/settings.php'));
     }
 

@@ -10,6 +10,8 @@ final class LogRepository extends DatabaseRepository
     public const ACTION_LOGIN = 'login';
     /** A remembered device signed in again without a password. */
     public const ACTION_LOGIN_REMEMBERED = 'login_remembered';
+    public const ACTION_LOGIN_CODE_SENT = 'login_code_sent';
+    public const ACTION_LOGIN_CODE_REFUSED = 'login_code_refused';
     public const ACTION_REGISTER = 'register';
     public const ACTION_LOGS_ACCESS = 'logs_access';
     public const ACTION_MEMBERSHIP_ADDED = 'membership_added';

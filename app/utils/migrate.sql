@@ -328,3 +328,12 @@ CREATE TABLE IF NOT EXISTS remember_tokens (
     INDEX idx_remember_tokens_user_id (user_id),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+-- Codes sent by email to confirm a sign-in (LoginCodeRepository).
+CREATE TABLE IF NOT EXISTS login_codes (
+    user_id UUID PRIMARY KEY,
+    code_hash VARCHAR(255) NOT NULL,
+    expires_at BIGINT NOT NULL,
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);

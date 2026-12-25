@@ -12,6 +12,7 @@ require_once 'utils/access.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
 require_once 'utils/captcha.php';
+require_once 'utils/sign_in.php';
 
 serveCaptchaImage();
 
@@ -105,21 +106,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit;
         }
 
-        $user = $user[0];
-        $logRepository->logLogin(true, (string) $user['id'], $user['email'] ?? $email);
-        $userRepository->recordLogin((string) $user['id']);
-        startAuthenticatedSession($user);
-        // Whoever was remembered on this device no longer is.
-        forgetDevice();
-        if (inputString($_POST, 'remember') === '1') {
-            rememberDevice($user);
-        }
-        $_SESSION['locale'] = in_array($user['language'] ?? null, array_keys(SUPPORTED_LOCALES), true)
-            ? $user['language']
-            : DEFAULT_LOCALE;
-
-        header('Location: ' . ($returnPath ?? userHomePage((string) $user['id'], (string) $user['role'])));
-        exit;
+        startPendingSignIn($user[0], inputString($_POST, 'remember') === '1', $returnPath);
     } else {
         $logRepository->logLogin(false, null, $email);
         $error = t('invalid_credentials');

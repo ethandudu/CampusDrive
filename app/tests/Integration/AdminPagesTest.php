@@ -2,6 +2,7 @@
 
 namespace Tests\Integration;
 
+use CampusDrive\Infrastructure\Database\LoginCodeRepository;
 use CampusDrive\Infrastructure\Database\RateLimitRepository;
 use PDO;
 use PHPUnit\Framework\TestCase;
@@ -57,7 +58,39 @@ final class AdminPagesTest extends TestCase
         return array_map(static fn(array $row): array => [$row['action'], $row['user_id'], $row['details']], $stmt->fetchAll());
     }
 
+    /** Gives the account a code of known value. As it is still valid, signing in sends no email. */
+    private function giveLoginCode(string $email, string $code = '123456', int $lifetime = 600): void
+    {
+        $this->db->prepare('INSERT INTO login_codes (user_id, code_hash, expires_at) SELECT id, ?, ? FROM users WHERE email = ?
+            ON DUPLICATE KEY UPDATE code_hash = VALUES(code_hash), expires_at = VALUES(expires_at), attempts = 0')
+            ->execute([password_hash($code, PASSWORD_BCRYPT, ['cost' => 4]), time() + $lifetime, $email]);
+    }
+
+    /** Sends a form of the code page, and returns [headers, body]. */
+    private function postLoginCode(array $fields): array
+    {
+        [, $page] = $this->send('login_code.php');
+        $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match), 'No code page');
+        return $this->send('login_code.php', ['csrf_token' => $match[1]] + $fields);
+    }
+
+    /** Like a browser, and answers the code asked by a sign-in: a right password returns the end of the sign-in. */
     private function request(string $path, ?array $post = null): array
+    {
+        $signIn = str_starts_with($path, 'login.php') && ($post['action'] ?? '') === 'login';
+        if ($signIn) {
+            $this->giveLoginCode($post['email']);
+        }
+        $device = preg_match('/campusdrive_remember=[0-9a-f]{64}/', $this->cookie, $match) ? '; ' . $match[0] : '';
+        $response = $this->send($path, $post);
+        if (!$signIn || !in_array('Location: login_code.php', $response[0], true)) {
+            return $response;
+        }
+        $this->cookie .= $device; // send() only keeps the last cookie received
+        return $this->postLoginCode(['code' => '123456']);
+    }
+
+    private function send(string $path, ?array $post = null): array
     {
         $headers = ['Cookie: ' . $this->cookie];
         if ($post !== null) {
@@ -1154,6 +1187,78 @@ final class AdminPagesTest extends TestCase
         $this->cookie .= '; ' . $phone;
         $this->request('login.php', ['csrf_token' => $match[1], 'email' => $otherEmail, 'password' => 'Password123!', 'action' => 'login']);
         $this->assertFalse($this->isRemembered($phone));
+    }
+
+    public function testSigningInTakesTheCodeSentByEmail(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        $password = function () use ($email): array {
+            [, $login] = $this->send('login.php');
+            preg_match('/name="csrf_token" value="([^"]+)"/', $login, $match);
+            return $this->send('login.php', ['csrf_token' => $match[1], 'email' => $email, 'password' => 'Password123!', 'action' => 'login', 'remember' => '1'])[0];
+        };
+        $signedIn = fn(): bool => !in_array('Location: login.php', $this->send('settings.php')[0], true);
+        $attempts = $this->db->prepare('SELECT attempts FROM login_codes WHERE user_id = ?');
+
+        // Nobody gave a password: no code page.
+        $this->cookie = '';
+        $this->assertContains('Location: login.php', $this->send('login_code.php')[0]);
+
+        // The password alone opens nothing, and remembers nothing.
+        $this->giveLoginCode($email);
+        $headers = $password();
+        $this->assertContains('Location: login_code.php', $headers);
+        $this->assertStringNotContainsString('campusdrive_remember', implode($headers));
+        $this->assertFalse($signedIn());
+        [, $page] = $this->send('login_code.php');
+        $this->assertStringContainsString('h•••@example.com', $page);
+        $this->assertStringNotContainsString($email, $page);
+        $this->assertStringNotContainsString('value="resend"', $page);
+
+        // Asking for another code before the end of the first one, or signing in again, keeps the first one.
+        [$headers] = $this->postLoginCode(['action' => 'resend']);
+        $this->assertContains('Location: login_code.php', $headers);
+        [, $page] = $this->postLoginCode(['code' => '654321']);
+        $this->assertStringContainsString('Code incorrect.', $page);
+        $password();
+        $attempts->execute([$userId]);
+        $this->assertSame(1, (int) $attempts->fetchColumn(), 'signing in again gives no more attempts');
+
+        // Too many attempts: even the right code is refused, and no other can be asked before the end of this one.
+        for ($i = 1; $i < LoginCodeRepository::MAX_ATTEMPTS; $i++) {
+            [, $page] = $this->postLoginCode(['code' => '654321']);
+        }
+        $this->assertStringContainsString('Trop d’essais', $page);
+        $this->assertStringNotContainsString('value="resend"', $page);
+        $this->postLoginCode(['code' => '123456']);
+        $this->postLoginCode(['action' => 'resend']);
+        $this->assertFalse($signedIn());
+
+        // Expired: refused, and another one can be asked.
+        $this->giveLoginCode($email, '123456', -1);
+        [, $page] = $this->send('login_code.php');
+        $this->assertStringContainsString('value="resend"', $page);
+        $this->postLoginCode(['code' => '123456']);
+        $this->assertFalse($signedIn());
+
+        // The right one, with spaces as people type it. It works once.
+        $this->giveLoginCode($email);
+        $password();
+        $waiting = $this->cookie;
+        [$headers] = $this->postLoginCode(['code' => '123 456']);
+        $this->assertContains('Location: discover.php', $headers);
+        $this->assertStringContainsString('campusdrive_remember', implode($headers));
+        $this->cookie = $waiting;
+        $this->assertContains('Location: login.php', $this->send('login_code.php')[0], 'the session of the first step is over');
+        $attempts->execute([$userId]);
+        $this->assertFalse($attempts->fetchColumn());
+
+        // A password changed in the meantime cancels the sign-in.
+        $this->cookie = '';
+        $this->giveLoginCode($email);
+        $password();
+        $this->db->prepare('UPDATE users SET password = ? WHERE id = ?')->execute([password_hash('Another123!', PASSWORD_DEFAULT), $userId]);
+        $this->assertContains('Location: login.php', $this->send('login_code.php')[0]);
     }
 
     /** Who did what, readable after the deletion of the account or the promotion concerned. */

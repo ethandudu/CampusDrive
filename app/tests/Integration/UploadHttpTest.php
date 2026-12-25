@@ -106,9 +106,14 @@ final class UploadHttpTest extends TestCase
         $page = $this->request($url . '/login.php');
         self::assertMatchesRegularExpression('/name="csrf_token" value="([^"]+)"/', $page);
         preg_match('/name="csrf_token" value="([^"]+)"/', $page, $matches);
+        // A code already waiting: no email is sent, and its value is known.
+        $this->db->prepare('INSERT INTO login_codes (user_id, code_hash, expires_at) VALUES (?, ?, ?)')
+            ->execute([$this->userId, password_hash('123456', PASSWORD_BCRYPT, ['cost' => 4]), time() + 600]);
         $this->request($url . '/login.php', http_build_query([
             'csrf_token' => $matches[1], 'email' => $this->email, 'password' => 'Password123!', 'action' => 'login',
         ]), 'application/x-www-form-urlencoded');
+        preg_match('/name="csrf_token" value="([^"]+)"/', $this->request($url . '/login_code.php'), $matches);
+        $this->request($url . '/login_code.php', http_build_query(['csrf_token' => $matches[1], 'code' => '123456']), 'application/x-www-form-urlencoded');
         $page = $this->request($url . '/student.php?promotion=' . $this->promotionId);
         self::assertMatchesRegularExpression('/name="csrf_token" value="([^"]+)"/', $page);
         preg_match('/name="csrf_token" value="([^"]+)"/', $page, $matches);
