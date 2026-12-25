@@ -2,6 +2,7 @@
 
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\LoginCodeRepository;
+use CampusDrive\Infrastructure\Database\MfaRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Session\SessionPolicy;
 
@@ -12,8 +13,8 @@ require_once __DIR__ . '/mail.php';
 require_once __DIR__ . '/emailTemplates/login_code.php';
 
 /*
- * A sign-in in two steps: the password (login.php), then the code sent by email (login_code.php). Between the
- * two, the session only holds who gave the right password; no page considers that person as signed in.
+ * A sign-in in two steps: the password (login.php), then a code (login_code.php), from the authentication app if
+ * the account has one, otherwise sent by email. Between the two, the session only holds who gave the right password; no page considers that person as signed in.
  */
 
 /** Seconds to enter the code after the password, long enough to wait for a second code. */
@@ -30,7 +31,8 @@ function startPendingSignIn(array $user, bool $remember, ?string $returnPath): n
         'return_path' => $returnPath,
         'time' => time(),
     ];
-    header('Location: login_code.php' . (sendLoginCode($user) === false ? '?error=not_sent' : ''));
+    $sent = (new MfaRepository())->hasApp((string) $user['id']) ? null : sendLoginCode($user);
+    header('Location: login_code.php' . ($sent === false ? '?error=not_sent' : ''));
     exit;
 }
 

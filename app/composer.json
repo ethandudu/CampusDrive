@@ -11,7 +11,10 @@
         "aws/aws-sdk-php": "^3.0",
         "ext-fileinfo": "*",
         "ext-pdo": "*",
-        "ext-mbstring": "*"
+        "ext-mbstring": "*",
+        "robthree/twofactorauth": "^3.0",
+        "chillerlan/php-qrcode": "^6.0",
+        "ext-sodium": "*"
     },
     "config": {
         "optimize-autoloader": true

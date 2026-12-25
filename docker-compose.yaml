@@ -43,6 +43,7 @@ services:
       MAIL_FROM: ${MAIL_FROM:?Set MAIL_FROM in .env}
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-CampusDrive}
       APP_BASE_URL: ${APP_BASE_URL:-https://campusdrive.fr}
+      MFA_KEY: ${MFA_KEY:?Set MFA_KEY in .env}
       UPLOAD_DIR: ${UPLOAD_DIR:-}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}

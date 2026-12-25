@@ -2,15 +2,18 @@
 
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\LoginCodeRepository;
+use CampusDrive\Infrastructure\Database\MfaRepository;
 
 require_once 'utils/db.php';
 require_once 'utils/session.php';
 require_once 'utils/input.php';
 require_once 'utils/sign_in.php';
+require_once 'utils/emailTemplates/mfa_changed.php';
 
 /*
- * Second step of the sign-in: the code sent by email. A new one can only be asked once the previous one has
- * expired (LoginCodeRepository).
+ * Second step of the sign-in. With an authentication app: its code, or a recovery code; never an email, which
+ * would let whoever reads the mailbox in. Otherwise: the code sent by email. A new one can only be asked once
+ * the previous one has expired (LoginCodeRepository).
  */
 
 header('Cache-Control: no-store');
@@ -25,6 +28,8 @@ if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 
+$mfa = new MfaRepository();
+$hasApp = $mfa->hasApp((string) $user['id']);
 $codes = new LoginCodeRepository();
 $error = ($_GET['error'] ?? '') === 'not_sent' ? t('login_code_not_sent') : '';
 
@@ -40,19 +45,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header('Location: login.php');
         exit;
     }
-    if ($action === 'resend') {
+    if ($hasApp) {
+        $method = $mfa->consume((string) $user['id'], inputString($_POST, 'code'), $locked);
+        if ($method === 'recovery') {
+            (new LogRepository())->log(LogRepository::ACTION_RECOVERY_CODE_USED, true, (string) $user['id']);
+            $message = mfaChangedEmailTemplate('recovery_used');
+            (new Mailer())->sendMail(html_entity_decode((string) $user['email'], ENT_QUOTES, 'UTF-8'), $message['subject'], $message['body']);
+        }
+        if ($method !== null) {
+            completeSignIn($user);
+        }
+        (new LogRepository())->log(LogRepository::ACTION_MFA_REFUSED, false, (string) $user['id']);
+        $error = t($locked ? 'mfa_code_locked' : 'mfa_code_invalid');
+    } elseif ($action === 'resend') {
         header('Location: login_code.php' . (sendLoginCode($user) === false ? '?error=not_sent' : ''));
         exit;
+    } else {
+        $hadCode = $codes->pending((string) $user['id']) !== null;
+        if ($codes->consume((string) $user['id'], (string) preg_replace('/\s+/', '', inputString($_POST, 'code')))) {
+            completeSignIn($user);
+        }
+        (new LogRepository())->log(LogRepository::ACTION_LOGIN_CODE_REFUSED, false, (string) $user['id']);
+        $error = $hadCode ? t('login_code_invalid') : '';
     }
-    $hadCode = $codes->pending((string) $user['id']) !== null;
-    if ($codes->consume((string) $user['id'], (string) preg_replace('/\s+/', '', inputString($_POST, 'code')))) {
-        completeSignIn($user);
-    }
-    (new LogRepository())->log(LogRepository::ACTION_LOGIN_CODE_REFUSED, false, (string) $user['id']);
-    $error = $hadCode ? t('login_code_invalid') : '';
 }
 
-$pending = $codes->pending((string) $user['id']);
+$pending = $hasApp ? null : $codes->pending((string) $user['id']);
 $minutes = $pending === null ? 0 : (int) ceil($pending['seconds'] / 60);
 if ($pending !== null && $pending['blocked']) {
     $error = t('login_code_blocked', ['minutes' => $minutes]);
@@ -80,7 +98,19 @@ $csrf = htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8');
                 </div>
                 <div class="card-body p-4">
                     <?php if ($error): ?><div class="alert alert-danger"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
-                    <?php if ($pending !== null && !$pending['blocked']): ?>
+                    <?php if ($hasApp): ?>
+                        <p><?= t('mfa_sign_in_help') ?></p>
+                        <form method="POST" action="login_code.php" id="code-form">
+                            <input type="hidden" name="csrf_token" value="<?= $csrf ?>">
+                            <input type="hidden" name="action" value="verify">
+                            <div class="mb-3">
+                                <label for="code" class="form-label"><?= t('mfa_code_or_recovery') ?></label>
+                                <input type="text" class="form-control form-control-lg text-center" id="code" name="code" autocomplete="one-time-code" maxlength="30" required autofocus>
+                            </div>
+                            <button type="submit" class="btn btn-primary w-100"><?= t('sign_in') ?></button>
+                        </form>
+                        <p class="small text-muted mt-3 mb-0"><?= t('mfa_lost_help') ?></p>
+                    <?php elseif ($pending !== null && !$pending['blocked']): ?>
                         <p><?= t('login_code_help', ['email' => htmlspecialchars(maskedEmail((string) $user['email']), ENT_QUOTES, 'UTF-8'), 'minutes' => $minutes]) ?></p>
                         <form method="POST" action="login_code.php" id="code-form">
                             <input type="hidden" name="csrf_token" value="<?= $csrf ?>">

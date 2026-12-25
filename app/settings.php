@@ -214,6 +214,7 @@ $lastAmbassadorOf = (new MembershipRepository())->promotionsWhereLastAmbassador(
                         </ul>
                     <?php endif; ?>
                     <a class="btn btn-outline-secondary btn-sm" href="discover.php"><?= t('hub') ?></a>
+                    <a class="btn btn-outline-secondary btn-sm" href="security.php"><?= t('security') ?></a>
                 </div>
             </div>
 

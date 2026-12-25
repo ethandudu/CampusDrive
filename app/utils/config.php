@@ -61,6 +61,9 @@ if ($campusDriveEnv('S3_USE_PATH_STYLE', '') !== '') {
 if ($campusDriveEnv('UPLOAD_DIR', '') !== '') {
     define('UPLOAD_DIR', $campusDriveEnv('UPLOAD_DIR'));
 }
+if ($campusDriveEnv('MFA_KEY', '') !== '') {
+    define('MFA_KEY', $campusDriveEnv('MFA_KEY'));
+}
 if ($campusDriveEnv('SESSION_COOKIE_SECURE', '') !== '') {
     define('SESSION_COOKIE_SECURE', $campusDriveBool('SESSION_COOKIE_SECURE'));
 }

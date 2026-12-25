@@ -92,6 +92,7 @@ jobs:
       MAIL_FROM: test@example.com
       MAIL_FROM_NAME: CampusDrive Test
       APP_BASE_URL: http://localhost
+      MFA_KEY: 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
       # Dummy values: unit tests use an in-memory storage, no S3 server is contacted.
       S3_ACCESS_KEY: ci
       S3_SECRET_KEY: ci
@@ -116,7 +117,7 @@ jobs:
         uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.5'
-          extensions: pdo, pdo_mysql, gd, zip
+          extensions: pdo, pdo_mysql, gd, zip, sodium
           coverage: none
 
       - name: Load database schema

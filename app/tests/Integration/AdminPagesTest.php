@@ -3,6 +3,7 @@
 namespace Tests\Integration;
 
 use CampusDrive\Infrastructure\Database\LoginCodeRepository;
+use CampusDrive\Infrastructure\Database\MfaRepository;
 use CampusDrive\Infrastructure\Database\RateLimitRepository;
 use PDO;
 use PHPUnit\Framework\TestCase;
@@ -1259,6 +1260,102 @@ final class AdminPagesTest extends TestCase
         $password();
         $this->db->prepare('UPDATE users SET password = ? WHERE id = ?')->execute([password_hash('Another123!', PASSWORD_DEFAULT), $userId]);
         $this->assertContains('Location: login.php', $this->send('login_code.php')[0]);
+    }
+
+    public function testTheAuthenticationAppReplacesTheCodeByEmail(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        $totp = new \RobThree\Auth\TwoFactorAuth(new \RobThree\Auth\Providers\Qr\QRServerProvider());
+        $post = function (array $fields): string {
+            [, $page] = $this->send('security.php');
+            $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match));
+            return $this->send('security.php', ['csrf_token' => $match[1]] + $fields)[1];
+        };
+        $password = function () use ($email): void {
+            $this->cookie = '';
+            [, $login] = $this->send('login.php');
+            preg_match('/name="csrf_token" value="([^"]+)"/', $login, $match);
+            [$headers] = $this->send('login.php', ['csrf_token' => $match[1], 'email' => $email, 'password' => 'Password123!', 'action' => 'login']);
+            $this->assertContains('Location: login_code.php', $headers);
+        };
+        // The codes work once: each use takes the next time step, as if the previous one were long gone.
+        $newStep = fn() => $this->db->prepare('UPDATE user_totp SET last_step = 0 WHERE user_id = ?')->execute([$userId]);
+        $codesIn = static function (string $page): array {
+            preg_match_all('/\b(?:[A-Z2-9]{4}-){3}[A-Z2-9]{4}\b/', $page, $match);
+            return $match[0];
+        };
+
+        $laptop = $this->loginRemembered($email);
+        $this->cookie = '';
+        $this->login($email);
+        $this->assertStringContainsString('incorrect', $post(['action' => 'start_app', 'current_password' => 'Wrong123!']));
+        $page = $post(['action' => 'start_app', 'current_password' => 'Password123!']);
+        $this->assertStringContainsString('src="data:image/svg+xml;base64,', $page);
+        $this->assertSame(1, preg_match('/id="app-secret">([A-Z2-7 ]+)</', $page, $match));
+        $secret = str_replace(' ', '', $match[1]);
+        $this->assertStringContainsString('Code incorrect', $post(['action' => 'confirm_app', 'code' => '000000' === $totp->getCode($secret) ? '111111' : '000000']));
+        $this->assertFalse((new MfaRepository($this->db))->hasApp($userId));
+        $codes = $codesIn($post(['action' => 'confirm_app', 'code' => $totp->getCode($secret)]));
+        $this->assertCount(MfaRepository::RECOVERY_CODES, array_unique($codes));
+        // Shown once, and neither they nor the secret are readable in the database.
+        [, $page] = $this->send('security.php');
+        $this->assertSame([], $codesIn($page));
+        $this->assertStringNotContainsString($secret, $page);
+        $stored = json_encode($this->db->query("SELECT * FROM user_totp WHERE user_id = '$userId'")->fetchAll())
+            . json_encode($this->db->query("SELECT * FROM recovery_codes WHERE user_id = '$userId'")->fetchAll());
+        $this->assertStringNotContainsString($secret, $stored);
+        $this->assertStringNotContainsString(str_replace('-', '', $codes[0]), $stored);
+        $this->assertFalse($this->isRemembered($laptop), 'a device remembered before the app is forgotten');
+
+        // Signing in: no email code, not even one that was still valid.
+        $this->giveLoginCode($email);
+        $password();
+        [, $page] = $this->postLoginCode(['code' => '123456']);
+        $this->assertStringContainsString('Code incorrect', $page);
+        $this->postLoginCode(['action' => 'resend']);
+        // The code that turned the app on was used: it does not work again.
+        [, $page] = $this->postLoginCode(['code' => $totp->getCode($secret)]);
+        $this->assertStringContainsString('déjà utilisé', $page);
+        $newStep();
+        [$headers] = $this->postLoginCode(['code' => $totp->getCode($secret)]);
+        $this->assertContains('Location: discover.php', $headers);
+
+        // A recovery code, typed in lower case without dashes, works once.
+        $password();
+        [$headers] = $this->postLoginCode(['code' => strtolower(str_replace('-', ' ', $codes[0]))]);
+        $this->assertContains('Location: discover.php', $headers);
+        [, $page] = $this->send('security.php');
+        $this->assertStringContainsString('restants : 9', $page);
+        $password();
+        [, $page] = $this->postLoginCode(['code' => $codes[0]]);
+        $this->assertStringContainsString('Code incorrect', $page);
+
+        // Too many wrong codes: even a right one is refused.
+        for ($i = 1; $i <= MfaRepository::MAX_ATTEMPTS; $i++) {
+            [, $page] = $this->postLoginCode(['code' => $codes[0]]);
+        }
+        $this->assertStringContainsString('Trop d’essais', $page);
+        [, $page] = $this->postLoginCode(['code' => $codes[1]]);
+        $this->assertStringContainsString('Trop d’essais', $page);
+        (new RateLimitRepository($this->db))->clear('mfa_code', $userId);
+        $this->postLoginCode(['code' => $codes[1]]);
+
+        // Changes take the password and a code.
+        $this->assertSame([], $codesIn($post(['action' => 'renew_codes', 'current_password' => 'Password123!', 'code' => $codes[1]])));
+        $new = $codesIn($post(['action' => 'renew_codes', 'current_password' => 'Password123!', 'code' => $codes[2]]));
+        $this->assertCount(MfaRepository::RECOVERY_CODES, $new);
+        $post(['action' => 'disable_app', 'current_password' => 'Password123!', 'code' => $codes[3]]);
+        $post(['action' => 'disable_app', 'current_password' => 'Wrong123!', 'code' => $new[0]]);
+        $this->assertTrue((new MfaRepository($this->db))->hasApp($userId));
+        $post(['action' => 'disable_app', 'current_password' => 'Password123!', 'code' => $new[0]]);
+        $this->assertFalse((new MfaRepository($this->db))->hasApp($userId));
+        $this->assertSame(0, (new MfaRepository($this->db))->countRecoveryCodes($userId));
+        $this->cookie = '';
+        $this->login($email); // by email again
+
+        $logs = $this->db->prepare("SELECT action FROM logs WHERE user_id = ? AND (action LIKE 'mfa%' OR action LIKE 'recovery%') AND status = 'success' ORDER BY id");
+        $logs->execute([$userId]);
+        $this->assertSame(['mfa_enabled', 'recovery_code_used', 'recovery_code_used', 'recovery_codes_renewed', 'mfa_disabled'], $logs->fetchAll(PDO::FETCH_COLUMN));
     }
 
     /** Who did what, readable after the deletion of the account or the promotion concerned. */
