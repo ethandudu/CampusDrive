@@ -1,6 +1,6 @@
 <?php
 /*
- * The banner of the administration pages: same layout and buttons as the other signed-in pages
+ * The banner of the administration pages: same layout and menu as the other signed-in pages
  * (utils/app_header.php), in the administration's dark colour.
  */
 $adminHeaderEscape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
@@ -10,14 +10,21 @@ $adminHeaderCurrent = basename((string) ($_SERVER['SCRIPT_NAME'] ?? ''));
     <div class="container">
         <span class="navbar-brand mb-0 h1"><?= t('administration') ?></span>
         <img src="assets/img/campusdrivewhite.webp" alt="Logo" class="img-fluid" style="max-height: 50px;">
-        <div class="d-flex flex-wrap gap-2 align-items-center">
-            <a href="discover.php" class="btn btn-outline-light btn-sm"><?= t('hub') ?></a>
-            <a href="admin.php" class="btn <?= $adminHeaderCurrent === 'admin.php' ? 'btn-light' : 'btn-outline-light' ?> btn-sm"><?= t('administration') ?></a>
-            <a href="settings.php" class="btn btn-outline-light btn-sm"><?= t('settings') ?></a>
-            <form method="POST" action="logout.php" class="d-inline">
-                <input type="hidden" name="csrf_token" value="<?= $adminHeaderEscape((string) $_SESSION['csrf_token']) ?>">
-                <button type="submit" class="btn btn-outline-danger btn-sm"><?= t('logout') ?></button>
-            </form>
+        <div class="dropdown" id="header-menu">
+            <button class="btn btn-outline-light btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false"><?= t('menu') ?></button>
+            <ul class="dropdown-menu dropdown-menu-end">
+                <li><a href="discover.php" class="dropdown-item"><?= t('hub') ?></a></li>
+                <li><hr class="dropdown-divider"></li>
+                <li><a href="admin.php" <?= $adminHeaderCurrent === 'admin.php' ? 'class="dropdown-item active" aria-current="page"' : 'class="dropdown-item"' ?>><?= t('administration') ?></a></li>
+                <li><a href="settings.php" class="dropdown-item"><?= t('settings') ?></a></li>
+                <li><hr class="dropdown-divider"></li>
+                <li>
+                    <form method="POST" action="logout.php">
+                        <input type="hidden" name="csrf_token" value="<?= $adminHeaderEscape((string) $_SESSION['csrf_token']) ?>">
+                        <button type="submit" class="dropdown-item text-danger"><?= t('logout') ?></button>
+                    </form>
+                </li>
+            </ul>
         </div>
     </div>
 </nav>

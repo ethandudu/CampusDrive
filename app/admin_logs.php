@@ -138,5 +138,6 @@ $hasFilters = $filters['search'] !== '' || $filters['action'] !== '' || $filters
         </nav>
     <?php endif; ?>
 </main>
+<script src="assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

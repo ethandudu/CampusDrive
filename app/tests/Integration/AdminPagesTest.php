@@ -2155,9 +2155,11 @@ final class AdminPagesTest extends TestCase
         $banner = function (string $page): array {
             [, $body] = $this->request($page);
             $this->assertSame(1, preg_match('/<nav class="navbar navbar-dark (bg-[a-z]+)[^"]*" id="app-header">(.*?)<\/nav>/s', $body, $match), $page);
-            preg_match_all('/<a href="([^"?]+)[^"]*" class="btn (btn-light|btn-outline-light)/', $match[2], $links);
-            $current = array_values(array_map(static fn(int $i): string => $links[1][$i], array_keys($links[2], 'btn-light', true)));
-            $this->assertStringContainsString('class="btn btn-outline-danger btn-sm">', $match[2], $page);
+            preg_match_all('/<a href="([^"?]+)[^"]*" class="dropdown-item( active)?"/', $match[2], $links);
+            $current = array_values(array_map(static fn(int $i): string => $links[1][$i], array_keys($links[2], ' active', true)));
+            $this->assertStringContainsString('<button type="submit" class="dropdown-item text-danger">', $match[2], $page);
+            $this->assertStringContainsString('id="header-menu"', $match[2], $page);
+            $this->assertStringContainsString('bootstrap.bundle.min.js', $body, $page . ': the menu needs it');
             return ['colour' => $match[1], 'links' => $links[1], 'current' => $current, 'html' => $match[2]];
         };
 

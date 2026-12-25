@@ -247,5 +247,6 @@ function hubEscape(string $value): string { return htmlspecialchars($value, ENT_
         </div>
     </div>
 </main>
+<script src="assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

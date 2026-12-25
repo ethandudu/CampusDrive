@@ -386,5 +386,6 @@ $lastAmbassadorOf = (new MembershipRepository())->promotionsWhereLastAmbassador(
         updatePasswordFormState();
     });
 </script>
+<script src="assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>
