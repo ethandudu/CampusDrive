@@ -16,6 +16,8 @@ final class LogRepository extends DatabaseRepository
     public const ACTION_MFA_REFUSED = 'mfa_refused';
     public const ACTION_MFA_ENABLED = 'mfa_enabled';
     public const ACTION_MFA_DISABLED = 'mfa_disabled';
+    /** An administrator, or the command on the server, removed the app, passkeys and recovery codes of an account. */
+    public const ACTION_MFA_RESET = 'mfa_reset';
     public const ACTION_PASSKEY_ADDED = 'passkey_added';
     public const ACTION_PASSKEY_DELETED = 'passkey_deleted';
     public const ACTION_RECOVERY_CODE_USED = 'recovery_code_used';

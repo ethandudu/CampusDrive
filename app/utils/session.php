@@ -1,6 +1,7 @@
 <?php
 
 use CampusDrive\Infrastructure\Database\LogRepository;
+use CampusDrive\Infrastructure\Database\MfaRepository;
 use CampusDrive\Infrastructure\Database\RememberTokenRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Session\SessionPolicy;
@@ -8,6 +9,12 @@ use CampusDrive\Infrastructure\Session\SessionPolicy;
 require_once __DIR__ . '/db.php';
 
 const REMEMBER_COOKIE = 'campusdrive_remember';
+
+/** The only pages open to an account that must have an app or a passkey and has none yet: every other one asks for it. */
+const PAGES_WITHOUT_MFA = [
+    'security.php', 'logout.php', 'index.php', 'contact.php', 'maintenance.php', 'login.php', 'login_code.php',
+    'register.php', 'activate.php', 'forgot_password.php', 'reset_password.php',
+];
 
 /**
  * Opens an authenticated session for a user row (as returned by UserRepository).
@@ -116,6 +123,23 @@ function resumeRememberedSession(): void
     (new LogRepository())->log(LogRepository::ACTION_LOGIN_REMEMBERED, true, (string) $user['id']);
 }
 
+/**
+ * Sends the signed-in account to the security page while it lacks the app or passkey its role requires. Checked on
+ * every request: someone just named ambassador is asked at their next page.
+ */
+function requireSecondFactor(): void
+{
+    if (!isset($_SESSION['user_id']) || in_array(basename((string) $_SERVER['SCRIPT_NAME']), PAGES_WITHOUT_MFA, true)) {
+        return;
+    }
+    $mfa = new MfaRepository();
+    $userId = (string) $_SESSION['user_id'];
+    if ($mfa->isRequired($userId, (string) $_SESSION['role']) && !$mfa->isProtected($userId)) {
+        header('Location: security.php');
+        exit;
+    }
+}
+
 /** Signs out for good: the device is forgotten too. */
 function destroySession(): void
 {
@@ -174,4 +198,6 @@ if (session_status() === PHP_SESSION_NONE) {
     if (!isset($_SESSION['user_id'])) {
         resumeRememberedSession();
     }
+
+    requireSecondFactor();
 }

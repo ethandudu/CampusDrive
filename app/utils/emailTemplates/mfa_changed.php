@@ -4,7 +4,7 @@ require_once __DIR__ . '/layout.php';
 /**
  * Tells the owner of an account that its protection changed, so that an unauthorized change is noticed quickly.
  *
- * @param 'enabled'|'disabled'|'passkey_added'|'passkey_deleted'|'recovery_used'|'recovery_renewed' $event
+ * @param 'enabled'|'disabled'|'passkey_added'|'passkey_deleted'|'recovery_used'|'recovery_renewed'|'reset' $event
  * @return array{subject: string, body: string}
  */
 function mfaChangedEmailTemplate(string $event): array
@@ -21,6 +21,8 @@ function mfaChangedEmailTemplate(string $event): array
             'A recovery code was just used to access your account. It no longer works.'],
         'recovery_renewed' => ['De nouveaux codes de secours ont été créés. Les anciens ne fonctionnent plus.',
             'New recovery codes were created. The previous ones no longer work.'],
+        'reset' => ['Un administrateur a retiré l’application d’authentification, les passkeys et les codes de secours de votre compte. ' . $lastFr,
+            'An administrator removed the authentication app, passkeys and recovery codes from your account. ' . $lastEn],
     };
 
     $bodyFr = <<<HTML

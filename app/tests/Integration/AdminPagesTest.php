@@ -77,15 +77,26 @@ final class AdminPagesTest extends TestCase
         return $this->send('login_code.php', ['csrf_token' => $match[1]] + $fields);
     }
 
-    /** Like a browser, and answers the code asked by a sign-in: a right password returns the end of the sign-in. */
+    /**
+     * Like a browser, and answers the code asked by a sign-in: a right password returns the end of the sign-in. The
+     * accounts that must have an app or a passkey get one, which no sign-in takes into account.
+     */
     private function request(string $path, ?array $post = null): array
     {
         $signIn = str_starts_with($path, 'login.php') && ($post['action'] ?? '') === 'login';
         if ($signIn) {
             $this->giveLoginCode($post['email']);
+            $this->db->prepare("DELETE k FROM passkeys k JOIN users u ON u.id = k.user_id WHERE u.email = ? AND k.credential = '{}'")->execute([$post['email']]);
         }
         $device = preg_match('/campusdrive_remember=[0-9a-f]{64}/', $this->cookie, $match) ? '; ' . $match[0] : '';
         $response = $this->send($path, $post);
+        if (in_array('Location: security.php', $response[0], true)) {
+            $insert = $this->db->prepare("INSERT IGNORE INTO passkeys (user_id, credential_hash, credential, name) VALUES (?, ?, '{}', 'Test')");
+            foreach ($this->userIds as $id) {
+                $insert->execute([$id, hash('sha256', $id)]);
+            }
+            $response = $this->send($path, $post);
+        }
         if (!$signIn || !in_array('Location: login_code.php', $response[0], true)) {
             return $response;
         }
@@ -1536,6 +1547,112 @@ final class AdminPagesTest extends TestCase
         $logs = $this->db->prepare("SELECT COUNT(*) FROM logs WHERE user_id = ? AND action = 'login' AND status = 'success'");
         $logs->execute([$studentId]);
         $this->assertSame(4, (int) $logs->fetchColumn());
+    }
+
+    public function testAdministratorsAndAmbassadorsMustHaveAnAppOrAPasskey(): void
+    {
+        [$adminId, $adminEmail] = $this->createUser('admin');
+        [$userId, $email] = $this->createUser('student');
+        $mfa = new MfaRepository($this->db);
+        $post = function (string $page, array $fields): array {
+            [, $body] = $this->send($page);
+            $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $body, $match), $page);
+            return $this->send($page, ['csrf_token' => $match[1]] + $fields);
+        };
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id, created_by) VALUES (?, 'Mfa', 'pending', ?, ?)")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db), $userId]);
+        $setRole = fn(string $role) => $this->db->prepare('REPLACE INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, ?)')->execute([$this->promotionId, $userId, $role]);
+
+        // An administrator signs in with the code by email, then only sees the security page.
+        $this->login($adminEmail);
+        foreach (glob(dirname(__DIR__, 2) . '/*.php') as $file) {
+            $page = basename($file);
+            if (in_array($page, ['security.php', 'logout.php', 'index.php', 'contact.php', 'maintenance.php', 'login.php', 'login_code.php', 'register.php', 'activate.php', 'forgot_password.php', 'reset_password.php'], true)) {
+                continue;
+            }
+            $this->assertContains('Location: security.php', $this->send($page)[0], $page);
+            $this->assertContains('Location: security.php', $this->send($page . '/security.php')[0], $page);
+            $this->assertContains('Location: security.php', $this->send($page, ['action' => 'delete', 'user_id' => $userId])[0], $page);
+        }
+        [, $page] = $this->send('security.php');
+        $this->assertStringContainsString('id="mfa-required"', $page);
+
+        // Setting the app up opens the site.
+        [, $page] = $post('security.php', ['action' => 'start_app', 'current_password' => 'Password123!']);
+        $this->assertSame(1, preg_match('/id="app-secret">([A-Z2-7 ]+)</', $page, $match));
+        $totp = new \RobThree\Auth\TwoFactorAuth(new \RobThree\Auth\Providers\Qr\QRServerProvider());
+        [, $page] = $post('security.php', ['action' => 'confirm_app', 'code' => $totp->getCode(str_replace(' ', '', $match[1]))]);
+        $this->assertSame(1, preg_match('/id="recovery-codes-list">([^<]+)</', $page, $match));
+        $codes = explode("\n", trim($match[1]));
+        $this->assertStringContainsString('href="admin.php"', $page);
+        $this->assertStringNotContainsString('id="mfa-required"', $page);
+        $this->assertStringContainsString('200', $this->send('admin.php')[0][0]);
+
+        // The last method stays; another one can replace it.
+        [, $page] = $post('security.php', ['action' => 'disable_app', 'current_password' => 'Password123!', 'code' => $codes[0]]);
+        $this->assertStringContainsString('ajoutez-en une autre', $page);
+        $this->assertTrue($mfa->hasApp($adminId));
+        $this->givePasskey($adminId, $adminEmail);
+        [$headers] = $post('security.php', ['action' => 'disable_app', 'current_password' => 'Password123!', 'code' => $codes[0]]);
+        $this->assertContains('Location: security.php?success=disabled', $headers);
+        $passkeyId = $mfa->passkeys($adminId)[0]['id'];
+        [, $page] = $post('security.php', ['action' => 'delete_passkey:' . $passkeyId, 'current_password' => 'Password123!', 'code' => $codes[1]]);
+        $this->assertStringContainsString('ajoutez-en une autre', $page);
+        $this->assertCount(1, $mfa->passkeys($adminId));
+        $admin = $this->cookie;
+
+        // A student is free to choose, also while their promotion request waits for an approval.
+        $setRole('ambassador');
+        $device = $this->loginRemembered($email);
+        $this->assertStringContainsString('200', $this->send('settings.php')[0][0]);
+        // Already signed in when the role comes: asked at the next page, on a remembered device too.
+        $this->db->prepare("UPDATE promotions SET status = 'active' WHERE id = ?")->execute([$this->promotionId]);
+        $this->assertContains('Location: security.php', $this->send('ambassador.php?promotion=' . $this->promotionId)[0]);
+        $this->cookie = $device;
+        $this->assertContains('Location: security.php', $this->send('settings.php')[0]);
+        $setRole('member');
+        $this->assertStringContainsString('200', $this->send('settings.php')[0][0]);
+        $setRole('ambassador');
+        $key = $this->givePasskey($userId, $email);
+        $this->assertStringContainsString('200', $this->send('ambassador.php?promotion=' . $this->promotionId)[0][0]);
+
+        // Devices lost: an administrator resets, but not their own account.
+        $student = $this->cookie;
+        $this->cookie = $admin;
+        $this->assertStringContainsString('page Sécurité', $post('admin_users.php', ['action' => 'reset_mfa', 'user_id' => $adminId])[1]);
+        $this->assertTrue($mfa->isProtected($adminId));
+        [, $page] = $this->send('admin_users.php');
+        $this->assertStringContainsString('mfa-modal-' . $userId, $page);
+        $this->assertStringNotContainsString('mfa-modal-' . $adminId, $page);
+        [$headers] = $post('admin_users.php', ['action' => 'reset_mfa', 'user_id' => $userId]);
+        $this->assertContains('Location: admin_users.php?success=admin_mfa_reset_done', $headers);
+        $this->assertStringContainsString('ni application ni passkey', $post('admin_users.php', ['action' => 'reset_mfa', 'user_id' => $userId])[1]);
+        $this->assertFalse($mfa->isProtected($userId));
+        $this->assertSame(0, $mfa->countRecoveryCodes($userId));
+        $this->assertFalse($this->isRemembered($device));
+        $this->cookie = $student;
+        $this->assertContains('Location: security.php', $this->send('settings.php')[0]);
+        $this->cookie = '';
+        $this->login($email); // by email again
+        // Only an administrator can do it.
+        $this->db->prepare("DELETE FROM promotion_members WHERE user_id = ?")->execute([$userId]);
+        $this->assertContains('Location: login.php', $this->send('admin_users.php', ['action' => 'reset_mfa', 'user_id' => $adminId])[0]);
+
+        // The last administrator is rescued from the server.
+        $rescue = function (string $email): array {
+            exec('php ' . escapeshellarg(dirname(__DIR__, 2) . '/scripts/reset-mfa.php') . ' ' . escapeshellarg($email) . ' 2>&1', $output, $status);
+            return [$status, implode("\n", $output)];
+        };
+        $this->assertSame(1, $rescue('nobody@example.com')[0]);
+        [$status, $output] = $rescue($adminEmail);
+        $this->assertSame(0, $status, $output);
+        $this->assertFalse($mfa->isProtected($adminId));
+        $this->assertSame(1, $rescue($adminEmail)[0], 'nothing left to reset');
+
+        $logs = $this->db->prepare("SELECT user_id, details FROM logs WHERE action = 'mfa_reset' AND (details LIKE ? OR details LIKE ?) ORDER BY id");
+        $logs->execute(["%{$userId}%", "%{$adminId}%"]);
+        $this->assertSame([[$adminId, "account: {$email} ({$userId})"], [null, "account: {$adminEmail} ({$adminId})"]], $logs->fetchAll(PDO::FETCH_NUM));
     }
 
     /** Who did what, readable after the deletion of the account or the promotion concerned. */

@@ -8,6 +8,7 @@ use CampusDrive\Infrastructure\Security\Passkeys;
 
 require_once 'utils/db.php';
 require_once 'utils/session.php';
+require_once 'utils/access.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
 require_once 'utils/mail.php';
@@ -18,6 +19,8 @@ require_once 'utils/emailTemplates/mfa_changed.php';
 /*
  * The second factor of the signed-in account: authentication app, passkeys and recovery codes. Every change takes
  * the password, and also a code or a passkey once the account has one: a session left open is not enough.
+ *
+ * Administrators and ambassadors must have an app or a passkey (requireSecondFactor()), and cannot remove their last one.
  */
 
 if (!isset($_SESSION['user_id'])) {
@@ -37,6 +40,7 @@ $mfa = new MfaRepository();
 $userId = (string) $_SESSION['user_id'];
 $user = $users->getUserDetails($userId);
 $email = html_entity_decode((string) $user['email'], ENT_QUOTES, 'UTF-8');
+$required = $mfa->isRequired($userId, (string) $_SESSION['role']);
 $success = match ($_GET['success'] ?? '') {
     'disabled' => t('mfa_app_disabled'),
     'passkey_deleted' => t('passkey_deleted'),
@@ -80,6 +84,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     [$action, $passkeyId] = explode(':', inputString($_POST, 'action'), 2) + [1 => ''];
     $hasApp = $mfa->hasApp($userId);
     $wasProtected = $mfa->isProtected($userId);
+    $isLastMethod = $required && (int) $hasApp + count($passkeysOf()) === 1;
 
     if ($action === 'cancel_setup') {
         unset($_SESSION['mfa_setup']);
@@ -125,14 +130,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif ($action === 'disable_app' && $hasApp) {
-        if (($error = $refusal()) === '') {
+        if ($isLastMethod) {
+            $error = t('mfa_last_method');
+        } elseif (($error = $refusal()) === '') {
             $mfa->disableApp($userId);
             $notify(LogRepository::ACTION_MFA_DISABLED, 'disabled');
             header('Location: security.php?success=disabled');
             exit;
         }
     } elseif ($action === 'delete_passkey' && in_array($passkeyId, array_column($mfa->passkeys($userId), 'id'), true)) {
-        if (($error = $refusal()) === '') {
+        if ($isLastMethod) {
+            $error = t('mfa_last_method');
+        } elseif (($error = $refusal()) === '') {
             $mfa->deletePasskey($userId, $passkeyId);
             $notify(LogRepository::ACTION_PASSKEY_DELETED, 'passkey_deleted');
             header('Location: security.php?success=passkey_deleted');
@@ -158,6 +167,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $hasApp = $mfa->hasApp($userId);
 $passkeys = $mfa->passkeys($userId);
 $protected = $hasApp || $passkeys !== [];
+$isLastMethod = $required && (int) $hasApp + count($passkeys) === 1;
+$mustSetUp = $required && !$protected;
 $appSetup = $hasApp ? null : $setupOf('app');
 $passkeySetup = $setupOf('passkey');
 if ($appSetup === null && $passkeySetup === null) {
@@ -183,8 +194,9 @@ function securityEscape(string $value): string { return htmlspecialchars($value,
         <div class="col-md-8">
             <div class="d-flex justify-content-between align-items-center mb-4">
                 <h3><?= t('security') ?></h3>
-                <a class="btn btn-outline-secondary" href="settings.php"><?= t('back') ?></a>
+                <?php if (!$mustSetUp): ?><a class="btn btn-outline-secondary" href="settings.php"><?= t('back') ?></a><?php endif; ?>
             </div>
+            <?php if ($mustSetUp): ?><div class="alert alert-warning" id="mfa-required"><?= t('mfa_required') ?></div><?php endif; ?>
             <?php if ($error): ?><div class="alert alert-danger"><?= securityEscape($error) ?></div><?php endif; ?>
             <?php if ($success): ?><div class="alert alert-success"><?= securityEscape($success) ?></div><?php endif; ?>
 
@@ -195,7 +207,7 @@ function securityEscape(string $value): string { return htmlspecialchars($value,
                         <p><?= t('mfa_recovery_codes_help') ?></p>
                         <pre class="bg-light border rounded p-3 fs-6 text-center" id="recovery-codes-list"><?= implode("\n", $recoveryCodes) ?></pre>
                         <button type="button" class="btn btn-outline-secondary" onclick="downloadCodes()"><?= t('mfa_download_codes') ?></button>
-                        <a class="btn btn-primary" href="security.php"><?= t('mfa_codes_saved') ?></a>
+                        <a class="btn btn-primary" href="<?= $required && !$wasProtected ? securityEscape(userHomePage($userId, (string) $_SESSION['role'])) : 'security.php' ?>"><?= t('mfa_codes_saved') ?></a>
                     </div>
                 </section>
                 <script>
@@ -277,7 +289,8 @@ function securityEscape(string $value): string { return htmlspecialchars($value,
                         <div class="card-body">
                             <p><?= t($hasApp ? 'mfa_app_enabled_help' : 'mfa_app_help') ?></p>
                             <?php if ($hasApp): ?>
-                                <button type="submit" name="action" value="disable_app" class="btn btn-outline-danger" <?= $confirm('mfa_disable_confirmation') ?>><?= t('mfa_disable') ?></button>
+                                <button type="submit" name="action" value="disable_app" class="btn btn-outline-danger" <?= $isLastMethod ? 'disabled' : $confirm('mfa_disable_confirmation') ?>><?= t('mfa_disable') ?></button>
+                                <?php if ($isLastMethod): ?><div class="form-text"><?= t('mfa_last_method') ?></div><?php endif; ?>
                             <?php else: ?>
                                 <button type="submit" name="action" value="start_app" class="btn btn-primary"><?= t('mfa_configure') ?></button>
                             <?php endif; ?>
@@ -296,10 +309,11 @@ function securityEscape(string $value): string { return htmlspecialchars($value,
                                                 <?= securityEscape($passkey['name']) ?>
                                                 <small class="text-muted d-block"><?= t('passkey_added_on', ['date' => date('d/m/Y', (int) strtotime($passkey['created_at']))]) ?><?= $passkey['last_used_at'] !== null ? ', ' . t('passkey_last_used', ['date' => date('d/m/Y', (int) strtotime($passkey['last_used_at']))]) : '' ?></small>
                                             </span>
-                                            <button type="submit" name="action" value="delete_passkey:<?= securityEscape($passkey['id']) ?>" class="btn btn-outline-danger btn-sm" <?= $confirm('passkey_delete_confirmation') ?>><?= t('passkey_delete') ?></button>
+                                            <button type="submit" name="action" value="delete_passkey:<?= securityEscape($passkey['id']) ?>" class="btn btn-outline-danger btn-sm" <?= $isLastMethod ? 'disabled' : $confirm('passkey_delete_confirmation') ?>><?= t('passkey_delete') ?></button>
                                         </li>
                                     <?php endforeach; ?>
                                 </ul>
+                                <?php if ($isLastMethod): ?><div class="form-text mb-3"><?= t('mfa_last_method') ?></div><?php endif; ?>
                             <?php endif; ?>
                             <?php if (count($passkeys) < MfaRepository::MAX_PASSKEYS): ?>
                                 <label for="passkey_name" class="form-label"><?= t('passkey_name') ?></label>

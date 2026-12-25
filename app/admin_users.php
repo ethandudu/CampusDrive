@@ -1,6 +1,7 @@
 <?php
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
+use CampusDrive\Infrastructure\Database\MfaRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UniversityRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
@@ -10,6 +11,7 @@ require_once 'utils/session.php';
 require_once 'utils/i18n.php';
 require_once 'utils/mail.php';
 require_once 'utils/emailTemplates/password_reset.php';
+require_once 'utils/mfa_reset.php';
 require_once 'utils/admin_memberships.php';
 
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
@@ -22,6 +24,7 @@ if (empty($_SESSION['csrf_token'])) {
 $users = new UserRepository();
 $promotions = new PromotionRepository();
 $logs = new LogRepository();
+$mfa = new MfaRepository();
 $adminId = (string) $_SESSION['user_id'];
 $error = '';
 $search = isset($_GET['q']) && is_string($_GET['q']) ? trim($_GET['q']) : '';
@@ -38,7 +41,7 @@ if ($universityFilter !== '') {
     $filterParams['university'] = $universityFilter;
 }
 $searchQuery = $filterParams ? '?' . http_build_query($filterParams) : '';
-$successKeys = ['admin_updated', 'admin_user_deleted', 'admin_reset_sent', 'admin_member_added', 'admin_member_removed'];
+$successKeys = ['admin_updated', 'admin_user_deleted', 'admin_reset_sent', 'admin_mfa_reset_done', 'admin_member_added', 'admin_member_removed'];
 $success = isset($_GET['success']) && is_string($_GET['success']) && in_array($_GET['success'], $successKeys, true)
     ? t($_GET['success']) : '';
 
@@ -97,6 +100,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('admin_mail_failed');
             }
             $result = 'admin_reset_sent';
+        } elseif ($action === 'reset_mfa') {
+            // A stolen administrator session must not be enough to remove its own second factor.
+            if ($userId === $adminId) {
+                throw new InvalidArgumentException('admin_mfa_reset_self');
+            }
+            $account = $users->getUserDetails($userId) ?? throw new InvalidArgumentException('admin_record_missing');
+            if (!resetMfa($account, $adminId)) {
+                throw new InvalidArgumentException('admin_mfa_not_set');
+            }
+            $result = 'admin_mfa_reset_done';
         } else {
             throw new InvalidArgumentException('generic_error');
         }
@@ -104,7 +117,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     } catch (InvalidArgumentException $e) {
         $allowed = ['admin_record_missing', 'invalid_admin_email', 'admin_email_taken', 'admin_cannot_delete_self', 'admin_member_other_university',
-            'admin_member_not_activated', 'admin_already_member', 'admin_last_ambassador', 'generic_error'];
+            'admin_member_not_activated', 'admin_already_member', 'admin_last_ambassador', 'admin_mfa_reset_self', 'admin_mfa_not_set', 'generic_error'];
         $key = match ($e->getMessage()) {
             'last_ambassador' => 'admin_last_ambassador',
             'membership_missing', 'invalid_membership_role' => 'admin_record_missing',
@@ -118,6 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $allUsers = $users->getAllUsers();
+$protectedIds = $mfa->protectedUserIds();
 $allPromotions = $promotions->listPromotionsForAdmin();
 $universities = (new UniversityRepository())->listUniversities();
 // Each account's university, from the domain of its address (the same rule as registration).
@@ -239,6 +253,9 @@ function adminUserMemberships(array $user): string
                                 <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#promotion-modal-<?= $id ?>"><?= t('admin_user_promotions') ?></button>
                                 <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#mail-modal-<?= $id ?>"><?= t('admin_send_email') ?></button>
                                 <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#reset-modal-<?= $id ?>"><?= t('admin_reset') ?></button>
+                                <?php if ($user['id'] !== $_SESSION['user_id'] && in_array((string) $user['id'], $protectedIds, true)): ?>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#mfa-modal-<?= $id ?>"><?= t('admin_mfa_reset') ?></button>
+                                <?php endif; ?>
                                 <?php if ($user['id'] !== $_SESSION['user_id']): ?>
                                     <button type="button" class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#delete-modal-<?= $id ?>"><?= t('delete_account') ?></button>
                                 <?php endif; ?>
@@ -370,6 +387,28 @@ function adminUserMemberships(array $user): string
             </form>
         </div>
     </div>
+    <?php if ($user['id'] !== $_SESSION['user_id'] && in_array((string) $user['id'], $protectedIds, true)): ?>
+        <div class="modal fade" id="mfa-modal-<?= $id ?>" tabindex="-1" aria-labelledby="mfa-title-<?= $id ?>" aria-hidden="true">
+            <div class="modal-dialog">
+                <form method="POST" action="admin_users.php<?= adminUserEscape($searchQuery) ?>" class="modal-content">
+                    <input type="hidden" name="csrf_token" value="<?= adminUserEscape($_SESSION['csrf_token']) ?>">
+                    <input type="hidden" name="action" value="reset_mfa"><input type="hidden" name="user_id" value="<?= $id ?>">
+                    <div class="modal-header">
+                        <h2 class="modal-title fs-5" id="mfa-title-<?= $id ?>"><?= t('admin_mfa_reset') ?></h2>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= t('close') ?>"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p><strong><?= adminUserEscape($email) ?></strong></p>
+                        <p class="mb-0"><?= t('admin_mfa_reset_confirm') ?></p>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal"><?= t('cancel') ?></button>
+                        <button type="submit" class="btn btn-danger"><?= t('admin_mfa_reset') ?></button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    <?php endif; ?>
     <?php if ($user['id'] !== $_SESSION['user_id']): ?>
         <div class="modal fade" id="delete-modal-<?= $id ?>" tabindex="-1" aria-labelledby="delete-title-<?= $id ?>" aria-hidden="true">
             <div class="modal-dialog">

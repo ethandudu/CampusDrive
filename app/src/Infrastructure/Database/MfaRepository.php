@@ -61,6 +61,49 @@ final class MfaRepository extends DatabaseRepository
         return $this->hasApp($userId) || $this->passkeys($userId) !== [];
     }
 
+    /**
+     * Whether the account must have an app or a passkey: administrators, and the ambassadors of an active promotion.
+     * The others can keep the code sent by email.
+     */
+    public function isRequired(string $userId, string $role): bool
+    {
+        if ($role === 'admin') {
+            return true;
+        }
+        $stmt = $this->connection()->prepare(
+            "SELECT 1 FROM promotion_members m JOIN promotions p ON p.id = m.promotion_id
+             WHERE m.user_id = ? AND m.role = 'ambassador' AND p.status = 'active' LIMIT 1"
+        );
+        $stmt->execute([$userId]);
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /** @return list<string> the accounts that have an app or a passkey */
+    public function protectedUserIds(): array
+    {
+        return array_map('strval', $this->connection()->query('SELECT user_id FROM user_totp UNION SELECT user_id FROM passkeys')->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
+     * For someone who lost their devices and recovery codes: the account goes back to the code sent by email, and
+     * the devices that stayed signed in are forgotten.
+     *
+     * @return bool false if the account had neither an app nor a passkey: nothing changes
+     */
+    public function reset(string $userId): bool
+    {
+        if (!$this->isProtected($userId)) {
+            return false;
+        }
+        $this->transaction(function () use ($userId): void {
+            foreach (['user_totp', 'passkeys', 'recovery_codes', 'remember_tokens'] as $table) {
+                $this->connection()->prepare("DELETE FROM {$table} WHERE user_id = ?")->execute([$userId]);
+            }
+        });
+        (new RateLimitRepository($this->connection()))->clear('mfa_code', $userId);
+        return true;
+    }
+
     public function hasApp(string $userId): bool
     {
         $stmt = $this->connection()->prepare('SELECT 1 FROM user_totp WHERE user_id = ?');
