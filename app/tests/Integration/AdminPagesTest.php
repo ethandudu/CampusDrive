@@ -1655,6 +1655,31 @@ final class AdminPagesTest extends TestCase
         $this->assertSame([[$adminId, "account: {$email} ({$userId})"], [null, "account: {$adminEmail} ({$adminId})"]], $logs->fetchAll(PDO::FETCH_NUM));
     }
 
+    public function testTheLanguageChosenOnTheHomePageIsKeptByTheAccount(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        $choose = function (string $locale): void {
+            [, $page] = $this->send('index.php');
+            $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match));
+            $this->send('index.php', ['csrf_token' => $match[1], 'action' => 'change_locale', 'locale' => $locale]);
+        };
+        $language = $this->db->prepare('SELECT language FROM users WHERE id = ?');
+        $stored = function () use ($language, $userId): string {
+            $language->execute([$userId]);
+            return (string) $language->fetchColumn();
+        };
+        $choose('en'); // not signed in: only this visit
+        $this->assertSame('fr', $stored());
+        $this->login($email);
+        $choose('en');
+        $this->assertSame('en', $stored());
+        $choose('xx');
+        $this->assertSame('en', $stored());
+        $this->cookie = '';
+        $this->login($email);
+        $this->assertStringContainsString('<html lang="en">', $this->send('settings.php')[1]);
+    }
+
     /** Who did what, readable after the deletion of the account or the promotion concerned. */
     public function testSensitiveActionsAreLogged(): void
     {

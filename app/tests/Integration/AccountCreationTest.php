@@ -134,6 +134,13 @@ final class AccountCreationTest extends TestCase
         $this->assertSame('student', $this->users->loginUser($email, 'Secret123!')[0]['role']);
     }
 
+    public function testAnAccountKeepsTheLanguageOfItsRegistration(): void
+    {
+        $email = $this->email();
+        $id = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), language: 'en')['id'];
+        $this->assertSame('en', $this->users->getUserDetails($id)['language']);
+    }
+
     public function testAnInvitationCanOnlyBeUsedOnce(): void
     {
         $token = $this->invitation();

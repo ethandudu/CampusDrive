@@ -1,4 +1,7 @@
 <?php
+
+use CampusDrive\Infrastructure\Database\UserRepository;
+
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
 
@@ -17,6 +20,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST'
     $newLocale = $_POST['locale'] ?? null;
     if (is_string($newLocale) && array_key_exists($newLocale, SUPPORTED_LOCALES)) {
         $_SESSION['locale'] = $newLocale;
+        if (isset($_SESSION['user_id'])) {
+            (new UserRepository())->updateUserLanguage((string) $_SESSION['user_id'], $newLocale);
+        }
     }
 
     header('Location: index.php');

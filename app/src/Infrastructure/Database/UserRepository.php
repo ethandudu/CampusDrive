@@ -19,10 +19,11 @@ final class UserRepository extends DatabaseRepository
      * email is opened. An address proven by an invitation link is verified. Only a hash of the token is stored:
      * the returned one is for the email.
      *
+     * @param string $language the one the person was using the site in
      * @return array{id: string, activation_token: ?string}
      * @throws InvalidArgumentException if the address is invalid or already registered
      */
-    public function createUser(string $email, string $password, bool $emailVerified = false): array
+    public function createUser(string $email, string $password, bool $emailVerified = false, string $language = 'fr'): array
     {
         if (!InputSanitizer::isValidEmail($email)) {
             throw new InvalidArgumentException("Adresse email invalide.");
@@ -37,8 +38,8 @@ final class UserRepository extends DatabaseRepository
             throw new \RuntimeException('Could not generate a user UUID.');
         }
 
-        $stmt = $this->connection()->prepare("INSERT INTO users (id, email, password, role, activation_token) VALUES (?, ?, ?, 'student', ?)");
-        $stmt->execute([$id, InputSanitizer::sanitize($email), $password, $activationToken === null ? null : hash('sha256', $activationToken)]);
+        $stmt = $this->connection()->prepare("INSERT INTO users (id, email, password, role, activation_token, language) VALUES (?, ?, ?, 'student', ?, ?)");
+        $stmt->execute([$id, InputSanitizer::sanitize($email), $password, $activationToken === null ? null : hash('sha256', $activationToken), $language]);
         return ['id' => $id, 'activation_token' => $activationToken];
     }
 

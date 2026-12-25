@@ -137,7 +137,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($consumed === null) {
                         throw new \InvalidArgumentException(t('invalid_invitation'));
                     }
-                    $user = $userRepository->createUser($email, $password, emailVerified: true);
+                    $user = $userRepository->createUser($email, $password, emailVerified: true, language: locale());
                     (new MembershipRepository($connection))->addMember((string) $consumed['promotion_id'], $user['id']);
                     $connection->commit();
                 } catch (\Throwable $e) {
@@ -149,7 +149,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 (new Mailer)->sendMail(strtolower($email), $welcomeEmail['subject'], $welcomeEmail['body']);
                 header("Location: login.php?registered=1");
             } else {
-                $user = $userRepository->createUser($email, $password);
+                $user = $userRepository->createUser($email, $password, language: locale());
                 $logRepository->logRegister(true, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
                 $activationLink = rtrim(APP_BASE_URL, '/') . '/activate.php?token=' . urlencode((string) $user['activation_token']);
                 $activationEmail = activateAccountEmailTemplate($email, $activationLink);
