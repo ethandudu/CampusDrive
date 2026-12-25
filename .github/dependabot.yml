@@ -1,0 +1,39 @@
+# Weekly update proposals, as pull requests to dev. GitHub only reads this file on the default branch (main).
+version: 2
+updates:
+  - package-ecosystem: composer
+    directory: /app
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    open-pull-requests-limit: 5
+    groups:
+      # One pull request for the small updates, one for each major version.
+      composer:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      actions:
+        patterns: ['*']
+
+  # The SeaweedFS version comes from a variable, which Dependabot does not follow: update it by hand.
+  - package-ecosystem: docker-compose
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
+    ignore:
+      # A new MariaDB series converts the data and cannot be undone: a decision, not a routine update.
+      - dependency-name: mariadb
+        update-types: [version-update:semver-major, version-update:semver-minor]

@@ -6,7 +6,7 @@ x-seaweed: &seaweed
 
 services:
   mariadb:
-    image: mariadb:12
+    image: mariadb:12.3
     container_name: campusdrive_mariadb
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
@@ -194,7 +194,7 @@ services:
 
   # Create the bucket on startup if it doesn't exist, then stop.
   seaweed-init:
-    image: amazon/aws-cli:latest
+    image: amazon/aws-cli:2.43.5
     restart: "no"
     environment:
       AWS_ACCESS_KEY_ID: ${S3_ADMIN_ACCESS_KEY:?Set S3_ADMIN_ACCESS_KEY in .env}
