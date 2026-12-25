@@ -54,6 +54,23 @@ final class DatabaseJobQueueTest extends TestCase
         $this->assertNull($this->queue->reserve());
     }
 
+    public function testAPasswordResetGoesFirstAndItsAddressIsErasedAtTheEnd(): void
+    {
+        $scan = $this->queue->enqueue(JobType::Scan, null, ['key' => 'a']);
+        $payload = fn(int $id): mixed => $this->pdo->query("SELECT payload FROM jobs WHERE id = $id")->fetchColumn();
+        foreach (['complete', 'fail'] as $end) {
+            $id = $this->queue->enqueue(JobType::PasswordReset, null, ['email' => 'a@example.com']);
+            $job = $this->queue->reserve();
+            $this->assertSame($id, $job->id);
+            $this->queue->release($job, 0, 'mail server down');
+            $this->assertSame(['email' => 'a@example.com'], $this->queue->reserve()->payload, 'kept for the next try');
+            $end === 'complete' ? $this->queue->complete($job) : $this->queue->fail($job, 'bad');
+            $this->assertNull($payload($id));
+        }
+        $this->queue->fail($this->queue->reserve(), 'bad');
+        $this->assertNotNull($payload($scan));
+    }
+
     public function testDelayedJobIsNotDueYet(): void
     {
         $this->queue->enqueue(JobType::Cleanup, null, [], 3600);

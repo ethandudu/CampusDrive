@@ -238,18 +238,35 @@ final class AdminPagesTest extends TestCase
     public function testPasswordResetEmailsAreLimitedPerAccount(): void
     {
         [$userId, $email] = $this->createUser('student');
-        $limits = new RateLimitRepository($this->db);
-        for ($i = 0; $i < RateLimitRepository::EMAIL_ADDRESS_MAX; $i++) {
-            $limits->hit('reset_address', $userId, RateLimitRepository::EMAIL_WINDOW);
+        $unknown = 'nobody_' . bin2hex(random_bytes(6)) . '@example.com';
+        $jobs = $this->db->prepare("SELECT COUNT(*) FROM jobs WHERE type = 'password_reset' AND LOWER(JSON_VALUE(payload, '$.email')) = ?");
+        $ask = function (string $address): void {
+            [, $page] = $this->request('forgot_password.php');
+            preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
+            [$headers] = $this->request('forgot_password.php', ['csrf_token' => $match[1], 'email' => $address]);
+            $this->assertContains('Location: forgot_password.php?sent=1', $headers);
+        };
+        // The page does the same for an address without an account: only the worker looks for it.
+        foreach ([$email, $unknown] as $address) {
+            $ask($address);
+            $jobs->execute([$address]);
+            $this->assertSame(1, (int) $jobs->fetchColumn());
         }
-        [, $page] = $this->request('forgot_password.php');
-        preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match);
-        [$headers] = $this->request('forgot_password.php', ['csrf_token' => $match[1], 'email' => $email]);
-        // Same answer as usual, but no link was created.
-        $this->assertContains('Location: forgot_password.php?sent=1', $headers);
-        $stmt = $this->db->prepare('SELECT COUNT(*) FROM password_reset_tokens WHERE user_id = ?');
-        $stmt->execute([$userId]);
-        $this->assertSame(0, (int) $stmt->fetchColumn());
+        $links = $this->db->prepare('SELECT COUNT(*) FROM password_reset_tokens WHERE user_id = ?');
+        $links->execute([$userId]);
+        $this->assertSame(0, (int) $links->fetchColumn());
+
+        // Past the limit: same answer, but nothing more to send, however the address is written.
+        $limits = new RateLimitRepository($this->db);
+        foreach ([$email, $unknown] as $address) {
+            for ($i = 1; $i < RateLimitRepository::EMAIL_ADDRESS_MAX; $i++) {
+                $limits->hit('reset_address', $address, RateLimitRepository::EMAIL_WINDOW);
+            }
+            $ask(strtoupper($address));
+            $jobs->execute([$address]);
+            $this->assertSame(1, (int) $jobs->fetchColumn());
+        }
+        $this->db->exec("DELETE FROM jobs WHERE type = 'password_reset'");
     }
 
     public function testAuthorizationCsrfAndManagementActions(): void

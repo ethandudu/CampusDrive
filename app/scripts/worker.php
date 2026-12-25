@@ -1,6 +1,6 @@
 <?php
 /**
- * Background worker: scans uploads, deletes storage objects, housekeeping.
+ * Background worker: scans uploads, deletes storage objects, sends password reset links, housekeeping.
  *
  *   docker compose exec worker php scripts/worker.php [--max-jobs=500] [--max-seconds=3600]
  *
@@ -15,6 +15,7 @@ use CampusDrive\Infrastructure\Queue\CleanupJobHandler;
 use CampusDrive\Infrastructure\Queue\DatabaseJobQueue;
 use CampusDrive\Infrastructure\Queue\DeleteObjectJobHandler;
 use CampusDrive\Infrastructure\Queue\JobType;
+use CampusDrive\Infrastructure\Queue\PasswordResetJobHandler;
 use CampusDrive\Infrastructure\Queue\ScanJobHandler;
 use CampusDrive\Infrastructure\Queue\Worker;
 use CampusDrive\Infrastructure\Security\ClamAvScanner;
@@ -47,6 +48,8 @@ $notify = static function (array $file, string $verdict) use ($db): void {
 $handlers = [
     new ScanJobHandler($db, $storage, ClamAvScanner::fromEnvironment(), $notify),
     new DeleteObjectJobHandler($storage),
+    new PasswordResetJobHandler(new UserRepository($db), static fn(array $user, string $token): bool
+        => sendUserEmail($user, 'password_reset', ['link' => rtrim(APP_BASE_URL, '/') . '/reset_password.php?token=' . urlencode($token)])),
     new CleanupJobHandler($db, $storage, $queue, retention: new RetentionRepository($db),
         warnInactiveAccount: static function (array $account, string $deletionDate): void {
             sendUserEmail($account, 'inactive_account_warning', ['date' => $deletionDate, 'link' => rtrim(APP_BASE_URL, '/') . '/login.php']);

@@ -7,10 +7,15 @@ use JsonException;
 
 /**
  * JobQueue stored in the "jobs" table. A job is reserved with SELECT ... FOR UPDATE SKIP LOCKED,
- * so several workers can run at the same time without taking the same job.
+ * so several workers can run at the same time without taking the same job. Someone is waiting for a password
+ * reset email: it goes before the other jobs.
+ *
+ * A password reset holds an address that may not have an account: it is erased when the job ends.
  */
 final class DatabaseJobQueue extends DatabaseRepository implements JobQueue
 {
+    private const FORGET_ADDRESS = "payload = IF(type = 'password_reset', NULL, payload)";
+
     public function enqueue(JobType $type, ?string $fileId = null, array $payload = [], int $delaySeconds = 0): int
     {
         $stmt = $this->connection()->prepare(
@@ -37,7 +42,7 @@ final class DatabaseJobQueue extends DatabaseRepository implements JobQueue
                 $stmt = $db->query(
                     "SELECT id, type, file_id, payload, attempts FROM jobs
                       WHERE status = 'queued' AND run_after <= NOW()
-                      ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED"
+                      ORDER BY type = 'password_reset' DESC, id LIMIT 1 FOR UPDATE SKIP LOCKED"
                 );
                 $row = $stmt->fetch();
                 if ($row === false) {
@@ -82,7 +87,7 @@ final class DatabaseJobQueue extends DatabaseRepository implements JobQueue
     public function complete(Job $job): void
     {
         $this->connection()
-            ->prepare("UPDATE jobs SET status = 'done', locked_until = NULL, last_error = NULL WHERE id = ?")
+            ->prepare("UPDATE jobs SET status = 'done', locked_until = NULL, last_error = NULL, " . self::FORGET_ADDRESS . ' WHERE id = ?')
             ->execute([$job->id]);
     }
 
@@ -101,7 +106,7 @@ final class DatabaseJobQueue extends DatabaseRepository implements JobQueue
     public function fail(Job $job, string $error): void
     {
         $this->connection()
-            ->prepare("UPDATE jobs SET status = 'failed', locked_until = NULL, last_error = ? WHERE id = ?")
+            ->prepare("UPDATE jobs SET status = 'failed', locked_until = NULL, last_error = ?, " . self::FORGET_ADDRESS . ' WHERE id = ?')
             ->execute([mb_substr($error, 0, 500), $job->id]);
     }
 

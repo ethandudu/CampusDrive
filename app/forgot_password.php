@@ -2,15 +2,14 @@
 
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\RateLimitRepository;
-use CampusDrive\Infrastructure\Database\UserRepository;
+use CampusDrive\Infrastructure\Queue\DatabaseJobQueue;
+use CampusDrive\Infrastructure\Queue\JobType;
 
 require_once 'utils/db.php';
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
 require_once 'utils/captcha.php';
-require_once 'utils/mail.php';
-require_once 'utils/emails.php';
 
 serveCaptchaImage();
 
@@ -43,19 +42,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $captchaRequired = true;
         $error = t(inputString($_POST, 'captcha') === '' ? 'captcha_required' : 'captcha_invalid');
     } elseif ($valid) {
-        $users = new UserRepository();
-        $token = bin2hex(random_bytes(32));
-        // Past the limit, the answer is the same but nothing is sent, and the last link received stays valid.
-        $account = $users->findIdByEmail($email) ?? $email;
-        $accountEmail = $limits->hit('reset_address', $account, RateLimitRepository::EMAIL_WINDOW) > RateLimitRepository::EMAIL_ADDRESS_MAX
-            ? null
-            : $users->createPasswordResetToken($email, hash('sha256', $token), time() + 3600);
-
-        (new LogRepository())->logPasswordResetRequest($email);
-        if ($accountEmail !== null) {
-            $resetLink = rtrim(APP_BASE_URL, '/') . '/reset_password.php?token=' . urlencode($token);
-            sendUserEmail($users->getUserDetails($account), 'password_reset', ['link' => $resetLink]);
+        // This page never looks for the account: the time it takes would tell whether the address is registered. The
+        // worker does, and sends the link. Past the limit, the answer is the same and the last link received stays valid.
+        if ($limits->hit('reset_address', strtolower($email), RateLimitRepository::EMAIL_WINDOW) <= RateLimitRepository::EMAIL_ADDRESS_MAX) {
+            (new DatabaseJobQueue())->enqueue(JobType::PasswordReset, null, ['email' => $email]);
         }
+        (new LogRepository())->logPasswordResetRequest($email);
     }
 
     if ($error === '') {
