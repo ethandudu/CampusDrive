@@ -117,6 +117,33 @@ final class UploadLimitsTest extends TestCase
         $this->assertSame(UploadService::MAX_DAILY_BYTES, $limits->count('upload_bytes', $this->userId));
     }
 
+    public function testTheStorageOfEachPromotionIsLimited(): void
+    {
+        $files = new FileRepository($this->pdo);
+        $this->uploads = new UploadService($this->pdo, $this->storage, new ArrayJobQueue(), 2 * 1024 * 1024);
+        $approved = $this->submit();
+        $this->pdo->prepare("UPDATE files SET status = 'approved', processing_status = 'clean' WHERE id = ?")->execute([$approved]);
+        $pending = $this->submit(); // exactly the limit
+        $this->assertSame(2 * 1024 * 1024, $files->getPromotionStorageUsed($this->promotions[0]));
+
+        $this->assertSame('upload_promotion_limit', $this->refusal());
+        $this->assertCount(2, $this->storage->objects['quarantine'], 'A refused file must not be stored.');
+        $this->assertSame(2 * 1024 * 1024, (new RateLimitRepository($this->pdo))->count('upload_bytes', $this->userId), 'A refused file is not counted.');
+        $this->assertNull($this->refusal(1), 'The other promotion has its own limit.');
+
+        // A file the antivirus refused, or one withdrawn, gives its space back.
+        $this->pdo->prepare("UPDATE files SET processing_status = 'infected' WHERE id = ?")->execute([$pending]);
+        $replacement = $this->submit();
+        $this->assertSame('upload_promotion_limit', $this->refusal());
+        $this->assertTrue($files->cancelPendingFile($this->userId, $this->promotions[0], $replacement));
+        $this->assertNull($this->refusal());
+
+        // Without a limit, as when the variable is not set.
+        $this->uploads = new UploadService($this->pdo, $this->storage, new ArrayJobQueue());
+        $this->assertNull($this->refusal());
+        $this->pdo->prepare("DELETE FROM jobs WHERE type = 'delete_object' AND payload LIKE ?")->execute(['%' . $this->promotions[0] . '%']);
+    }
+
     public function testOnlyTheAuthorCanCancelAFileStillPending(): void
     {
         $files = new FileRepository($this->pdo);

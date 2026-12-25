@@ -58,6 +58,14 @@ if ($campusDriveEnv('S3_USE_PATH_STYLE', '') !== '') {
 }
 
 // Optional settings: only defined when their variable is set and not empty.
+if ($campusDriveEnv('PROMOTION_STORAGE_LIMIT_MB', '') !== '') {
+    $campusDriveLimit = filter_var($campusDriveEnv('PROMOTION_STORAGE_LIMIT_MB'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 1000000000]]);
+    if ($campusDriveLimit === false) {
+        throw new RuntimeException('PROMOTION_STORAGE_LIMIT_MB must be a whole number of megabytes above 0, see .env');
+    }
+    define('PROMOTION_STORAGE_LIMIT_MB', $campusDriveLimit);
+    unset($campusDriveLimit);
+}
 if ($campusDriveEnv('UPLOAD_DIR', '') !== '') {
     define('UPLOAD_DIR', $campusDriveEnv('UPLOAD_DIR'));
 }

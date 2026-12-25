@@ -18,6 +18,7 @@ require_once 'utils/session.php';
 require_once 'utils/access.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
+require_once 'utils/storage.php';
 
 if (!isset($_SESSION['user_id'])) {
     header('Location: login.php');
@@ -135,7 +136,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
                 $uploadService = new UploadService(
                         DatabaseConnection::getConnection(),
                         S3FileStorage::fromConstants(),
-                        new DatabaseJobQueue()
+                        new DatabaseJobQueue(),
+                        promotionStorageLimit()
                 );
                 $uploadService->submit(
                         $file['tmp_name'],
@@ -165,6 +167,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
                         'files' => UploadService::MAX_PENDING_FILES,
                         'megabytes' => intdiv(UploadService::MAX_DAILY_BYTES, 1024 * 1024),
                 ]);
+            } elseif ($result === 'upload_promotion_limit') {
+                $error = t('upload_promotion_limit', ['limit' => formatStorage((int) promotionStorageLimit())]);
             } else {
                 $error = t('file_save_error');
             }

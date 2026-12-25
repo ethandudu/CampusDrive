@@ -153,6 +153,17 @@ final class FileRepository extends DatabaseRepository
         return $this->withPaths($stmt->fetchAll(), $promotion_id, 'folder_id');
     }
 
+    /**
+     * Bytes used by the files of a promotion, approved or not. The files the antivirus refused, or that could not
+     * be scanned, are not kept. A file still on local storage has no known size: it counts once moved to S3.
+     */
+    public function getPromotionStorageUsed(string $promotionId): int
+    {
+        $stmt = $this->connection()->prepare("SELECT COALESCE(SUM(size_bytes), 0) FROM files WHERE promotion_id = ? AND processing_status NOT IN ('infected', 'failed')");
+        $stmt->execute([$promotionId]);
+        return (int) $stmt->fetchColumn();
+    }
+
     public function approvePromotionFile(string $promotion_id, string $file_id): bool
     {
         $stmt = $this->connection()->prepare("UPDATE files SET status = 'approved' WHERE id = ? AND promotion_id = ? AND processing_status = 'clean'");

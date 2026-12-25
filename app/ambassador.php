@@ -17,6 +17,7 @@ require_once 'utils/session.php';
 require_once 'utils/access.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
+require_once 'utils/storage.php';
 require_once 'utils/mail.php';
 require_once 'utils/emails.php';
 require_once 'utils/ambassador_notifications.php';
@@ -265,6 +266,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['file_action'])) {
 
 $pending_files = $fileRepository->getPromotionPendingFiles($promotionId);
 $promo = $promotionRepository->getPromotionDetails($promotionId);
+$storageLimit = promotionStorageLimit();
 $invitations = $invitationRepository->getPromotionInvitations($promotionId);
 $members = (new MembershipRepository())->listMembers($promotionId);
 $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
@@ -305,6 +307,19 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
                     </form>
                 </div>
             </div>
+            <?php if ($storageLimit !== null): ?>
+                <?php $storageUsed = $fileRepository->getPromotionStorageUsed($promotionId); $storagePercent = min(100, (int) floor($storageUsed * 100 / $storageLimit)); ?>
+                <div class="card shadow-sm mb-4" id="promotion-storage">
+                    <div class="card-header bg-white fw-bold"><?= t('storage_used') ?></div>
+                    <div class="card-body">
+                        <div class="progress mb-2" role="progressbar" aria-label="<?= t('storage_used') ?>" aria-valuenow="<?= $storagePercent ?>" aria-valuemin="0" aria-valuemax="100">
+                            <div class="progress-bar <?= $storagePercent >= 90 ? 'bg-danger' : 'bg-success' ?>" style="width: <?= $storagePercent ?>%"></div>
+                        </div>
+                        <?= storageUsage($storageUsed, $storageLimit) ?>
+                        <div class="form-text"><?= t('storage_used_help') ?></div>
+                    </div>
+                </div>
+            <?php endif; ?>
         </div>
         <div class="col-md-8">
             <div class="accordion mb-4" id="invitationsAccordion">

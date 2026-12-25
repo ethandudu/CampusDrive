@@ -2,6 +2,7 @@
 
 namespace CampusDrive\Infrastructure\Storage;
 
+use CampusDrive\Infrastructure\Database\FileRepository;
 use CampusDrive\Infrastructure\Database\RateLimitRepository;
 use CampusDrive\Infrastructure\Queue\JobQueue;
 use CampusDrive\Infrastructure\Queue\JobType;
@@ -22,10 +23,12 @@ final class UploadService
     public const MAX_DAILY_BYTES = 100 * 1024 * 1024;
     private const DAY = 86400;
 
+    /** @param int|null $promotionLimit bytes each promotion can use, null for no limit */
     public function __construct(
         private readonly PDO $db,
         private readonly FileStorage $storage,
         private readonly JobQueue $queue,
+        private readonly ?int $promotionLimit = null,
     ) {
     }
 
@@ -34,7 +37,7 @@ final class UploadService
      *
      * @return string the new file id
      * @throws InvalidArgumentException when the target folder does not belong to the promotion
-     * @throws UploadLimitException when the author has reached a limit
+     * @throws UploadLimitException when the author or the promotion has reached a limit
      * @throws StorageException when the object could not be stored
      */
     public function submit(
@@ -63,6 +66,7 @@ final class UploadService
         if ($limits->count('upload_bytes', $userId) + $size > self::MAX_DAILY_BYTES) {
             throw new UploadLimitException('upload_daily_limit');
         }
+        $this->checkPromotionStorage($promotionId, $size);
         $this->storage->put(StorageArea::Quarantine, $key, $temporaryPath, $mimeType);
 
         try {
@@ -70,7 +74,12 @@ final class UploadService
             $this->db->beginTransaction();
             // Checked again, one upload of this person at a time: simultaneous ones cannot exceed the limits.
             $this->db->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE')->execute([$userId]);
+            if ($this->promotionLimit !== null) {
+                // Likewise for the promotion. Locked before the first plain read, which decides what this transaction sees.
+                $this->db->prepare('SELECT id FROM promotions WHERE id = ? FOR UPDATE')->execute([$promotionId]);
+            }
             $this->checkPendingFiles($userId, $promotionId);
+            $this->checkPromotionStorage($promotionId, $size);
             if ($limits->hit('upload_bytes', $userId, self::DAY, $size) > self::MAX_DAILY_BYTES) {
                 throw new UploadLimitException('upload_daily_limit'); // rolled back: this file is not counted
             }
@@ -108,6 +117,15 @@ final class UploadService
         $stmt->execute([$userId, $promotionId]);
         if ((int) $stmt->fetchColumn() >= self::MAX_PENDING_FILES) {
             throw new UploadLimitException('upload_pending_limit');
+        }
+    }
+
+    /** @throws UploadLimitException */
+    private function checkPromotionStorage(string $promotionId, int $size): void
+    {
+        if ($this->promotionLimit !== null
+            && (new FileRepository($this->db))->getPromotionStorageUsed($promotionId) + $size > $this->promotionLimit) {
+            throw new UploadLimitException('upload_promotion_limit');
         }
     }
 

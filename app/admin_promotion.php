@@ -1,4 +1,5 @@
 <?php
+use CampusDrive\Infrastructure\Database\FileRepository;
 use CampusDrive\Infrastructure\Database\JoinRequestRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
@@ -9,6 +10,7 @@ require_once 'utils/db.php';
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
 require_once 'utils/admin_memberships.php';
+require_once 'utils/storage.php';
 
 /*
  * One promotion for the administration: its details, its members and their roles, renaming and deletion.
@@ -137,6 +139,7 @@ function adminPromotionPageEscape(string $value): string { return htmlspecialcha
                     <li class="list-group-item"><?= t('admin_creator') ?> : <?= $promotion['creator_email'] !== null ? adminPromotionPageEscape(html_entity_decode((string) $promotion['creator_email'], ENT_QUOTES, 'UTF-8')) : '—' ?></li>
                     <li class="list-group-item"><?= t('members') ?> : <?= (int) $promotion['member_count'] ?> (<?= t('admin_ambassador_count', ['count' => (int) $promotion['ambassador_count']]) ?>)</li>
                     <li class="list-group-item"><?= t('admin_file_count') ?> : <?= (int) $promotion['file_count'] ?></li>
+                    <li class="list-group-item"><?= t('storage_used') ?> : <?= storageUsage((new FileRepository())->getPromotionStorageUsed($promotionId), promotionStorageLimit()) ?></li>
                     <li class="list-group-item"><?= t('promotion_visibility') ?> : <?= t('hub_visibility_' . $promotion['visibility']) ?> · <?= t('hub_join_' . $promotion['join_policy']) ?></li>
                 </ul>
             </div>
