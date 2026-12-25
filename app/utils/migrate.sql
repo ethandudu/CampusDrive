@@ -353,3 +353,15 @@ CREATE TABLE IF NOT EXISTS recovery_codes (
     PRIMARY KEY (user_id, code_hash),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+-- Passkeys of an account (MfaRepository). credential is the public key and its usage counter; it holds no secret.
+CREATE TABLE IF NOT EXISTS passkeys (
+    id UUID PRIMARY KEY DEFAULT (UUID()),
+    user_id UUID NOT NULL,
+    credential_hash CHAR(64) NOT NULL UNIQUE,
+    credential TEXT NOT NULL,
+    name VARCHAR(50) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_used_at DATETIME DEFAULT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);

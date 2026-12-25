@@ -4,18 +4,20 @@ use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MfaRepository;
 use CampusDrive\Infrastructure\Database\RememberTokenRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
+use CampusDrive\Infrastructure\Security\Passkeys;
 
 require_once 'utils/db.php';
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
 require_once 'utils/input.php';
 require_once 'utils/mail.php';
+require_once 'utils/passkeys.php';
 require_once 'utils/qr_code.php';
 require_once 'utils/emailTemplates/mfa_changed.php';
 
 /*
- * The second factor of the signed-in account: authentication app and recovery codes. Every change takes the
- * password, and a code too once the app is on: a session left open is not enough.
+ * The second factor of the signed-in account: authentication app, passkeys and recovery codes. Every change takes
+ * the password, and also a code or a passkey once the account has one: a session left open is not enough.
  */
 
 if (!isset($_SESSION['user_id'])) {
@@ -27,15 +29,19 @@ if (empty($_SESSION['csrf_token'])) {
 }
 header('Cache-Control: no-store');
 
-/** Seconds to scan the QR code and type the first code. */
-const APP_SETUP_LIFETIME = 900;
+/** Seconds to scan the QR code and type the first code, or to create the passkey. */
+const MFA_SETUP_LIFETIME = 900;
 
 $users = new UserRepository();
 $mfa = new MfaRepository();
 $userId = (string) $_SESSION['user_id'];
 $user = $users->getUserDetails($userId);
 $email = html_entity_decode((string) $user['email'], ENT_QUOTES, 'UTF-8');
-$success = ($_GET['success'] ?? '') === 'disabled' ? t('mfa_app_disabled') : '';
+$success = match ($_GET['success'] ?? '') {
+    'disabled' => t('mfa_app_disabled'),
+    'passkey_deleted' => t('passkey_deleted'),
+    default => '',
+};
 $error = '';
 $recoveryCodes = null;
 
@@ -44,72 +50,121 @@ $notify = static function (string $action, string $event) use ($userId, $email):
     $message = mfaChangedEmailTemplate($event);
     (new Mailer())->sendMail($email, $message['subject'], $message['body']);
 };
-$passwordIsRight = static function () use ($users, $userId): bool {
-    if ($users->verifyPassword($userId, inputString($_POST, 'current_password'))) {
-        clearFailedReauthentications();
-        return true;
+/** Checks the password, and the code or passkey of an account that has one. Returns the error to show, or ''. */
+$refusal = static function () use ($users, $mfa, $userId): string {
+    if (!$users->verifyPassword($userId, inputString($_POST, 'current_password'))) {
+        recordFailedReauthentication();
+        return t('current_password_incorrect');
     }
-    recordFailedReauthentication();
-    return false;
+    clearFailedReauthentications();
+    if (!$mfa->isProtected($userId)) {
+        return '';
+    }
+    if (inputString($_POST, 'passkey') !== '') {
+        return $mfa->usePasskey($userId, inputString($_POST, 'passkey'), takePasskeyChallenge()) ? '' : t('passkey_refused');
+    }
+    return $mfa->consume($userId, inputString($_POST, 'code'), $locked) !== null ? '' : t($locked ? 'mfa_code_locked' : 'mfa_code_invalid');
 };
+$setupOf = static function (string $type): ?array {
+    $setup = $_SESSION['mfa_setup'] ?? null;
+    return is_array($setup) && $setup['type'] === $type && time() - $setup['time'] <= MFA_SETUP_LIFETIME ? $setup : null;
+};
+$passkeysOf = static fn(): array => array_column($mfa->passkeys($userId), 'credential');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         http_response_code(400);
         die(t('security_error'));
     }
-    $action = inputString($_POST, 'action');
-    $enabled = $mfa->hasApp($userId);
+    // "delete_passkey:<id>": the button says which one.
+    [$action, $passkeyId] = explode(':', inputString($_POST, 'action'), 2) + [1 => ''];
+    $hasApp = $mfa->hasApp($userId);
+    $wasProtected = $mfa->isProtected($userId);
 
-    if ($action === 'cancel_app') {
-        unset($_SESSION['app_setup']);
-    } elseif ($action === 'start_app' && !$enabled) {
-        if ($passwordIsRight()) {
-            $_SESSION['app_setup'] = ['secret' => MfaRepository::newSecret(), 'time' => time()];
-        } else {
-            $error = t('current_password_incorrect');
+    if ($action === 'cancel_setup') {
+        unset($_SESSION['mfa_setup']);
+    } elseif ($action === 'start_app' && !$hasApp) {
+        if (($error = $refusal()) === '') {
+            $_SESSION['mfa_setup'] = ['type' => 'app', 'secret' => MfaRepository::newSecret(), 'time' => time()];
         }
-    } elseif ($action === 'confirm_app' && !$enabled) {
-        $setup = $_SESSION['app_setup'] ?? null;
-        if ($setup === null || time() - $setup['time'] > APP_SETUP_LIFETIME) {
+    } elseif ($action === 'confirm_app' && !$hasApp) {
+        $setup = $setupOf('app');
+        if ($setup === null) {
             $error = t('mfa_setup_expired');
         } else {
             $recoveryCodes = $mfa->enableApp($userId, $setup['secret'], (string) preg_replace('/\s+/', '', inputString($_POST, 'code')));
             if ($recoveryCodes === null) {
                 $error = t('mfa_code_invalid');
             } else {
-                unset($_SESSION['app_setup']);
-                // The other devices were remembered without the app.
-                (new RememberTokenRepository())->keepOnly($user, rememberToken() ?? '');
                 $notify(LogRepository::ACTION_MFA_ENABLED, 'enabled');
                 $success = t('mfa_app_enabled');
             }
         }
-    } elseif (in_array($action, ['disable_app', 'renew_codes'], true) && $enabled) {
-        if (!$passwordIsRight()) {
-            $error = t('current_password_incorrect');
-        } elseif ($mfa->consume($userId, inputString($_POST, 'code'), $locked) === null) {
-            $error = t($locked ? 'mfa_code_locked' : 'mfa_code_invalid');
-        } elseif ($action === 'disable_app') {
+    } elseif ($action === 'start_passkey') {
+        if (count($passkeysOf()) >= MfaRepository::MAX_PASSKEYS) {
+            $error = t('passkey_limit');
+        } elseif (($error = $refusal()) === '') {
+            $name = mb_substr(trim(inputString($_POST, 'passkey_name')), 0, 50);
+            $_SESSION['mfa_setup'] = [
+                'type' => 'passkey', 'name' => $name !== '' ? $name : t('passkey'), 'challenge' => random_bytes(32), 'time' => time(),
+            ];
+        }
+    } elseif ($action === 'confirm_passkey') {
+        $setup = $setupOf('passkey');
+        if ($setup === null) {
+            $error = t('mfa_setup_expired');
+        } else {
+            $passkey = Passkeys::fromConfig()->register(inputString($_POST, 'passkey'), $setup['challenge'], $userId, $email, $passkeysOf());
+            if ($passkey === null) {
+                $_SESSION['mfa_setup']['challenge'] = random_bytes(32); // each one is used once
+                $error = t('passkey_refused');
+            } else {
+                $recoveryCodes = $mfa->addPasskey($userId, $passkey, $setup['name']);
+                $notify(LogRepository::ACTION_PASSKEY_ADDED, 'passkey_added');
+                $success = t('passkey_added');
+            }
+        }
+    } elseif ($action === 'disable_app' && $hasApp) {
+        if (($error = $refusal()) === '') {
             $mfa->disableApp($userId);
             $notify(LogRepository::ACTION_MFA_DISABLED, 'disabled');
             header('Location: security.php?success=disabled');
             exit;
-        } else {
+        }
+    } elseif ($action === 'delete_passkey' && in_array($passkeyId, array_column($mfa->passkeys($userId), 'id'), true)) {
+        if (($error = $refusal()) === '') {
+            $mfa->deletePasskey($userId, $passkeyId);
+            $notify(LogRepository::ACTION_PASSKEY_DELETED, 'passkey_deleted');
+            header('Location: security.php?success=passkey_deleted');
+            exit;
+        }
+    } elseif ($action === 'renew_codes' && $wasProtected) {
+        if (($error = $refusal()) === '') {
             $recoveryCodes = $mfa->renewRecoveryCodes($userId);
             $notify(LogRepository::ACTION_RECOVERY_CODES_RENEWED, 'recovery_renewed');
             $success = t('mfa_codes_renewed');
         }
     }
+
+    if ($recoveryCodes !== null) {
+        unset($_SESSION['mfa_setup']);
+        if (!$wasProtected) {
+            // The other devices were remembered without the app or passkey.
+            (new RememberTokenRepository())->keepOnly($user, rememberToken() ?? '');
+        }
+    }
 }
 
-$enabled = $mfa->hasApp($userId);
-$setup = $_SESSION['app_setup'] ?? null;
-if ($enabled || ($setup !== null && time() - $setup['time'] > APP_SETUP_LIFETIME)) {
-    unset($_SESSION['app_setup']);
-    $setup = null;
+$hasApp = $mfa->hasApp($userId);
+$passkeys = $mfa->passkeys($userId);
+$protected = $hasApp || $passkeys !== [];
+$appSetup = $hasApp ? null : $setupOf('app');
+$passkeySetup = $setupOf('passkey');
+if ($appSetup === null && $passkeySetup === null) {
+    unset($_SESSION['mfa_setup']);
 }
-$codesLeft = $enabled ? $mfa->countRecoveryCodes($userId) : 0;
+$codesLeft = $protected ? $mfa->countRecoveryCodes($userId) : 0;
+$confirm = static fn(string $key): string => 'onclick="return confirm(' . securityEscape((string) json_encode(t($key))) . ');"';
 function securityEscape(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
 ?>
 <!DOCTYPE html>
@@ -133,7 +188,7 @@ function securityEscape(string $value): string { return htmlspecialchars($value,
             <?php if ($error): ?><div class="alert alert-danger"><?= securityEscape($error) ?></div><?php endif; ?>
             <?php if ($success): ?><div class="alert alert-success"><?= securityEscape($success) ?></div><?php endif; ?>
 
-            <?php if ($recoveryCodes !== null): ?>
+            <?php if ($recoveryCodes): ?>
                 <section class="card border-warning shadow-sm mb-4" id="recovery-codes">
                     <div class="card-header fw-bold"><?= t('mfa_recovery_codes') ?></div>
                     <div class="card-body">
@@ -154,61 +209,123 @@ function securityEscape(string $value): string { return htmlspecialchars($value,
                 </script>
             <?php endif; ?>
 
-            <section class="card shadow-sm mb-4">
-                <div class="card-header bg-white fw-bold">
-                    <?= t('mfa_app') ?>
-                    <span class="badge <?= $enabled ? 'bg-success' : 'bg-secondary' ?> ms-2"><?= t($enabled ? 'mfa_on' : 'mfa_off') ?></span>
-                </div>
-                <div class="card-body">
-                    <?php if ($setup !== null): ?>
+            <?php if ($appSetup !== null): ?>
+                <section class="card shadow-sm mb-4">
+                    <div class="card-header bg-white fw-bold"><?= t('mfa_app') ?></div>
+                    <div class="card-body">
                         <ol>
                             <li><?= t('mfa_step_install') ?></li>
                             <li><?= t('mfa_step_scan') ?></li>
                             <li><?= t('mfa_step_code') ?></li>
                         </ol>
                         <div class="text-center mb-3">
-                            <img src="<?= securityEscape(qrCodeDataUri(MfaRepository::provisioningUri($setup['secret'], $email))) ?>" alt="<?= t('mfa_qr_code') ?>" width="240" height="240">
-                            <div class="small text-muted"><?= t('mfa_manual_key') ?><br><code id="app-secret"><?= securityEscape(implode(' ', str_split($setup['secret'], 4))) ?></code></div>
+                            <img src="<?= securityEscape(qrCodeDataUri(MfaRepository::provisioningUri($appSetup['secret'], $email))) ?>" alt="<?= t('mfa_qr_code') ?>" width="240" height="240">
+                            <div class="small text-muted"><?= t('mfa_manual_key') ?><br><code id="app-secret"><?= securityEscape(implode(' ', str_split($appSetup['secret'], 4))) ?></code></div>
                         </div>
                         <form method="POST" action="security.php">
                             <input type="hidden" name="csrf_token" value="<?= securityEscape($_SESSION['csrf_token']) ?>">
                             <label for="code" class="form-label"><?= t('login_code') ?></label>
                             <input type="text" class="form-control mb-3" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required autofocus>
                             <button type="submit" name="action" value="confirm_app" class="btn btn-primary"><?= t('mfa_enable') ?></button>
-                            <button type="submit" name="action" value="cancel_app" class="btn btn-outline-secondary" formnovalidate><?= t('cancel') ?></button>
+                            <button type="submit" name="action" value="cancel_setup" class="btn btn-outline-secondary" formnovalidate><?= t('cancel') ?></button>
                         </form>
-                    <?php elseif (!$enabled): ?>
-                        <p><?= t('mfa_app_help') ?></p>
-                        <form method="POST" action="security.php">
+                    </div>
+                </section>
+            <?php elseif ($passkeySetup !== null): ?>
+                <section class="card shadow-sm mb-4">
+                    <div class="card-header bg-white fw-bold"><?= t('passkey_add') ?></div>
+                    <div class="card-body">
+                        <p><?= t('passkey_create_help', ['name' => securityEscape($passkeySetup['name'])]) ?></p>
+                        <form method="POST" action="security.php" <?= passkeyFormAttributes('create', Passkeys::fromConfig()->creationOptions($passkeySetup['challenge'], $userId, $email, array_column($passkeys, 'credential'))) ?>>
                             <input type="hidden" name="csrf_token" value="<?= securityEscape($_SESSION['csrf_token']) ?>">
-                            <label for="current_password" class="form-label"><?= t('current_password') ?></label>
-                            <input type="password" class="form-control mb-3" id="current_password" name="current_password" autocomplete="current-password" required>
-                            <button type="submit" name="action" value="start_app" class="btn btn-primary"><?= t('mfa_configure') ?></button>
+                            <input type="hidden" name="passkey">
+                            <div class="passkey-error alert alert-warning" role="alert" hidden></div>
+                            <button type="submit" name="action" value="confirm_passkey" class="btn btn-primary"><?= t('passkey_create') ?></button>
+                            <button type="submit" name="action" value="cancel_setup" class="btn btn-outline-secondary" formnovalidate><?= t('cancel') ?></button>
                         </form>
-                    <?php else: ?>
-                        <p><?= t('mfa_app_enabled_help') ?></p>
-                        <p class="<?= $codesLeft < 3 ? 'text-danger fw-bold' : '' ?>" id="codes-left"><?= t('mfa_codes_left', ['count' => $codesLeft]) ?></p>
-                        <form method="POST" action="security.php">
-                            <input type="hidden" name="csrf_token" value="<?= securityEscape($_SESSION['csrf_token']) ?>">
-                            <div class="row g-3 mb-3">
-                                <div class="col-md-6">
-                                    <label for="current_password" class="form-label"><?= t('current_password') ?></label>
-                                    <input type="password" class="form-control" id="current_password" name="current_password" autocomplete="current-password" required>
-                                </div>
-                                <div class="col-md-6">
-                                    <label for="code" class="form-label"><?= t('mfa_code_or_recovery') ?></label>
-                                    <input type="text" class="form-control" id="code" name="code" autocomplete="one-time-code" maxlength="30" required>
-                                </div>
+                    </div>
+                </section>
+            <?php else: ?>
+                <form method="POST" action="security.php" id="mfa-form" <?= $passkeys !== [] ? passkeyFormAttributes('get', Passkeys::fromConfig()->requestOptions(passkeyChallenge(), array_column($passkeys, 'credential'))) : '' ?>>
+                    <?php // The Enter key presses the first button: this one does nothing, whereas the next ones change the account. ?>
+                    <button type="submit" disabled hidden></button>
+                    <input type="hidden" name="csrf_token" value="<?= securityEscape($_SESSION['csrf_token']) ?>">
+                    <input type="hidden" name="passkey">
+                    <section class="card shadow-sm mb-4">
+                        <div class="card-header bg-white fw-bold"><?= t('mfa_identity') ?></div>
+                        <div class="card-body row g-3">
+                            <div class="col-md-6">
+                                <label for="current_password" class="form-label"><?= t('current_password') ?></label>
+                                <input type="password" class="form-control" id="current_password" name="current_password" autocomplete="current-password" required>
                             </div>
-                            <button type="submit" name="action" value="renew_codes" class="btn btn-outline-primary"><?= t('mfa_renew_codes') ?></button>
-                            <button type="submit" name="action" value="disable_app" class="btn btn-outline-danger" onclick="return confirm(<?= securityEscape((string) json_encode(t('mfa_disable_confirmation'))) ?>);"><?= t('mfa_disable') ?></button>
-                        </form>
+                            <?php if ($protected): ?>
+                                <div class="col-md-6">
+                                    <label for="code" class="form-label"><?= t($hasApp ? 'mfa_code_or_recovery' : 'mfa_recovery_code') ?></label>
+                                    <input type="text" class="form-control" id="code" name="code" autocomplete="one-time-code" maxlength="30" <?= $passkeys === [] ? 'required' : '' ?>>
+                                    <?php if ($passkeys !== []): ?><div class="form-text"><?= t('mfa_code_or_passkey_help') ?></div><?php endif; ?>
+                                </div>
+                            <?php endif; ?>
+                            <div class="col-12 passkey-error text-danger" role="alert" hidden></div>
+                        </div>
+                    </section>
+
+                    <section class="card shadow-sm mb-4">
+                        <div class="card-header bg-white fw-bold">
+                            <?= t('mfa_app') ?>
+                            <span class="badge <?= $hasApp ? 'bg-success' : 'bg-secondary' ?> ms-2"><?= t($hasApp ? 'mfa_on' : 'mfa_off') ?></span>
+                        </div>
+                        <div class="card-body">
+                            <p><?= t($hasApp ? 'mfa_app_enabled_help' : 'mfa_app_help') ?></p>
+                            <?php if ($hasApp): ?>
+                                <button type="submit" name="action" value="disable_app" class="btn btn-outline-danger" <?= $confirm('mfa_disable_confirmation') ?>><?= t('mfa_disable') ?></button>
+                            <?php else: ?>
+                                <button type="submit" name="action" value="start_app" class="btn btn-primary"><?= t('mfa_configure') ?></button>
+                            <?php endif; ?>
+                        </div>
+                    </section>
+
+                    <section class="card shadow-sm mb-4">
+                        <div class="card-header bg-white fw-bold"><?= t('passkeys') ?></div>
+                        <div class="card-body">
+                            <p><?= t('passkey_help') ?></p>
+                            <?php if ($passkeys !== []): ?>
+                                <ul class="list-group mb-3" id="passkeys">
+                                    <?php foreach ($passkeys as $passkey): ?>
+                                        <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                            <span>
+                                                <?= securityEscape($passkey['name']) ?>
+                                                <small class="text-muted d-block"><?= t('passkey_added_on', ['date' => date('d/m/Y', (int) strtotime($passkey['created_at']))]) ?><?= $passkey['last_used_at'] !== null ? ', ' . t('passkey_last_used', ['date' => date('d/m/Y', (int) strtotime($passkey['last_used_at']))]) : '' ?></small>
+                                            </span>
+                                            <button type="submit" name="action" value="delete_passkey:<?= securityEscape($passkey['id']) ?>" class="btn btn-outline-danger btn-sm" <?= $confirm('passkey_delete_confirmation') ?>><?= t('passkey_delete') ?></button>
+                                        </li>
+                                    <?php endforeach; ?>
+                                </ul>
+                            <?php endif; ?>
+                            <?php if (count($passkeys) < MfaRepository::MAX_PASSKEYS): ?>
+                                <label for="passkey_name" class="form-label"><?= t('passkey_name') ?></label>
+                                <div class="input-group">
+                                    <input type="text" class="form-control" id="passkey_name" name="passkey_name" maxlength="50" placeholder="<?= t('passkey_name_example') ?>">
+                                    <button type="submit" name="action" value="start_passkey" class="btn btn-primary"><?= t('passkey_add') ?></button>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                    </section>
+
+                    <?php if ($protected): ?>
+                        <section class="card shadow-sm mb-4">
+                            <div class="card-header bg-white fw-bold"><?= t('mfa_recovery_codes') ?></div>
+                            <div class="card-body">
+                                <p class="<?= $codesLeft < 3 ? 'text-danger fw-bold' : '' ?>" id="codes-left"><?= t('mfa_codes_left', ['count' => $codesLeft]) ?></p>
+                                <button type="submit" name="action" value="renew_codes" class="btn btn-outline-primary"><?= t('mfa_renew_codes') ?></button>
+                            </div>
+                        </section>
                     <?php endif; ?>
-                </div>
-            </section>
+                </form>
+            <?php endif; ?>
         </div>
     </div>
 </main>
 <script src="assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+<script src="assets/js/passkeys.js"></script>
 </body>
 </html>

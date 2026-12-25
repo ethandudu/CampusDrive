@@ -12,10 +12,12 @@ final class LogRepository extends DatabaseRepository
     public const ACTION_LOGIN_REMEMBERED = 'login_remembered';
     public const ACTION_LOGIN_CODE_SENT = 'login_code_sent';
     public const ACTION_LOGIN_CODE_REFUSED = 'login_code_refused';
-    /** Wrong code of the authentication app, or wrong recovery code, when signing in. */
+    /** Wrong code of the authentication app, wrong recovery code or refused passkey, when signing in. */
     public const ACTION_MFA_REFUSED = 'mfa_refused';
     public const ACTION_MFA_ENABLED = 'mfa_enabled';
     public const ACTION_MFA_DISABLED = 'mfa_disabled';
+    public const ACTION_PASSKEY_ADDED = 'passkey_added';
+    public const ACTION_PASSKEY_DELETED = 'passkey_deleted';
     public const ACTION_RECOVERY_CODE_USED = 'recovery_code_used';
     public const ACTION_RECOVERY_CODES_RENEWED = 'recovery_codes_renewed';
     public const ACTION_REGISTER = 'register';

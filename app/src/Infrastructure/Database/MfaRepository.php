@@ -2,18 +2,21 @@
 
 namespace CampusDrive\Infrastructure\Database;
 
+use CampusDrive\Infrastructure\Security\Passkeys;
 use CampusDrive\Infrastructure\Security\SecretCipher;
 use RobThree\Auth\Providers\Qr\IQRCodeProvider;
 use RobThree\Auth\TwoFactorAuth;
 use RuntimeException;
 
 /**
- * The authentication app of an account (TOTP) and its recovery codes. The app's secret is encrypted
- * (SecretCipher); recovery codes are random enough (80 bits) for a plain hash.
+ * The authentication app of an account (TOTP), its passkeys and its recovery codes. The app's secret is encrypted
+ * (SecretCipher); recovery codes are random enough (80 bits) for a plain hash. They come with the first method
+ * turned on, and go with the last one.
  */
 final class MfaRepository extends DatabaseRepository
 {
     public const RECOVERY_CODES = 10;
+    public const MAX_PASSKEYS = 10;
     /** Wrong codes per account, over RateLimitRepository::LOGIN_WINDOW. */
     public const MAX_ATTEMPTS = 5;
     private const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -52,6 +55,12 @@ final class MfaRepository extends DatabaseRepository
         }, 'CampusDrive');
     }
 
+    /** Whether signing in takes the app or a passkey, instead of a code sent by email. */
+    public function isProtected(string $userId): bool
+    {
+        return $this->hasApp($userId) || $this->passkeys($userId) !== [];
+    }
+
     public function hasApp(string $userId): bool
     {
         $stmt = $this->connection()->prepare('SELECT 1 FROM user_totp WHERE user_id = ?');
@@ -62,7 +71,8 @@ final class MfaRepository extends DatabaseRepository
     /**
      * Protects the account with the app holding $secret, once $code proves that it does.
      *
-     * @return list<string>|null the recovery codes, to show once, or null if the code is wrong
+     * @return list<string>|null the recovery codes, to show once (none if the account already had some), or null
+     *                           if the code is wrong
      */
     public function enableApp(string $userId, #[\SensitiveParameter] string $secret, string $code): ?array
     {
@@ -72,17 +82,64 @@ final class MfaRepository extends DatabaseRepository
         $encrypted = SecretCipher::fromConfig()->encrypt($secret, 'totp:' . $userId);
         return $this->transaction(function () use ($userId, $encrypted, $step): array {
             $this->connection()->prepare('REPLACE INTO user_totp (user_id, secret, last_step) VALUES (?, ?, ?)')->execute([$userId, $encrypted, $step]);
-            return $this->replaceRecoveryCodes($userId);
+            return $this->countRecoveryCodes($userId) > 0 ? [] : $this->replaceRecoveryCodes($userId);
         });
     }
 
     public function disableApp(string $userId): void
     {
         $this->transaction(function () use ($userId): void {
-            foreach (['user_totp', 'recovery_codes'] as $table) {
-                $this->connection()->prepare("DELETE FROM $table WHERE user_id = ?")->execute([$userId]);
-            }
+            $this->connection()->prepare('DELETE FROM user_totp WHERE user_id = ?')->execute([$userId]);
+            $this->forgetRecoveryCodesIfUnprotected($userId);
         });
+    }
+
+    /** @return list<array{id: string, name: string, credential: string, created_at: string, last_used_at: string|null}> */
+    public function passkeys(string $userId): array
+    {
+        $stmt = $this->connection()->prepare('SELECT id, name, credential, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at, id');
+        $stmt->execute([$userId]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * @param string $passkey returned by Passkeys::register()
+     * @return list<string> the recovery codes, to show once: none if the account already had some
+     */
+    public function addPasskey(string $userId, string $passkey, string $name): array
+    {
+        return $this->transaction(function () use ($userId, $passkey, $name): array {
+            $this->connection()->prepare('INSERT INTO passkeys (user_id, credential_hash, credential, name) VALUES (?, ?, ?, ?)')
+                ->execute([$userId, Passkeys::identify($passkey), $passkey, $name]);
+            return $this->countRecoveryCodes($userId) > 0 ? [] : $this->replaceRecoveryCodes($userId);
+        });
+    }
+
+    public function deletePasskey(string $userId, string $passkeyId): void
+    {
+        $this->transaction(function () use ($userId, $passkeyId): void {
+            $this->connection()->prepare('DELETE FROM passkeys WHERE user_id = ? AND id = ?')->execute([$userId, $passkeyId]);
+            $this->forgetRecoveryCodesIfUnprotected($userId);
+        });
+    }
+
+    /** Whether the browser's answer to $challenge comes from a passkey of the account. */
+    public function usePasskey(string $userId, string $response, string $challenge): bool
+    {
+        $used = Passkeys::fromConfig()->verify($response, $challenge, $userId, array_column($this->passkeys($userId), 'credential'));
+        if ($used === null) {
+            return false;
+        }
+        $this->connection()->prepare('UPDATE passkeys SET credential = ?, last_used_at = NOW() WHERE user_id = ? AND credential_hash = ?')
+            ->execute([$used, $userId, Passkeys::identify($used)]);
+        return true;
+    }
+
+    private function forgetRecoveryCodesIfUnprotected(string $userId): void
+    {
+        if (!$this->isProtected($userId)) {
+            $this->connection()->prepare('DELETE FROM recovery_codes WHERE user_id = ?')->execute([$userId]);
+        }
     }
 
     /** @return list<string> the new codes, to show once: the previous ones no longer work */

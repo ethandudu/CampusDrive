@@ -7,6 +7,7 @@ use CampusDrive\Infrastructure\Database\MfaRepository;
 use CampusDrive\Infrastructure\Database\RateLimitRepository;
 use PDO;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\SoftwarePasskey;
 use Tests\Support\TestUniversity;
 
 final class AdminPagesTest extends TestCase
@@ -1356,6 +1357,103 @@ final class AdminPagesTest extends TestCase
         $logs = $this->db->prepare("SELECT action FROM logs WHERE user_id = ? AND (action LIKE 'mfa%' OR action LIKE 'recovery%') AND status = 'success' ORDER BY id");
         $logs->execute([$userId]);
         $this->assertSame(['mfa_enabled', 'recovery_code_used', 'recovery_code_used', 'recovery_codes_renewed', 'mfa_disabled'], $logs->fetchAll(PDO::FETCH_COLUMN));
+    }
+
+    public function testAPasskeyReplacesTheCodeByEmail(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        $url = parse_url((string) (getenv('APP_BASE_URL') ?: 'https://campusdrive.fr'));
+        $device = new SoftwarePasskey($url['scheme'] . '://' . $url['host'] . (isset($url['port']) ? ':' . $url['port'] : ''));
+        $stranger = new SoftwarePasskey($url['scheme'] . '://' . $url['host'] . (isset($url['port']) ? ':' . $url['port'] : ''));
+        $mfa = new MfaRepository($this->db);
+        $optionsIn = function (string $page): string {
+            $this->assertSame(1, preg_match('/data-options="([^"]+)"/', $page, $match), 'No passkey asked');
+            return html_entity_decode($match[1], ENT_QUOTES, 'UTF-8');
+        };
+        $post = function (array $fields): array {
+            [, $page] = $this->send('security.php');
+            $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match));
+            return $this->send('security.php', ['csrf_token' => $match[1]] + $fields);
+        };
+        $password = function () use ($email): void {
+            $this->cookie = '';
+            [, $login] = $this->send('login.php');
+            preg_match('/name="csrf_token" value="([^"]+)"/', $login, $match);
+            [$headers] = $this->send('login.php', ['csrf_token' => $match[1], 'email' => $email, 'password' => 'Password123!', 'action' => 'login']);
+            $this->assertContains('Location: login_code.php', $headers);
+        };
+        $signIn = fn(SoftwarePasskey $passkey): array => $this->postLoginCode(['action' => 'passkey', 'passkey' => $passkey->get($optionsIn($this->send('login_code.php')[1]))]);
+
+        $laptop = $this->loginRemembered($email);
+        $this->cookie = '';
+        $this->login($email);
+        $this->assertStringContainsString('incorrect', $post(['action' => 'start_passkey', 'current_password' => 'Wrong123!'])[1]);
+        [, $page] = $post(['action' => 'start_passkey', 'current_password' => 'Password123!', 'passkey_name' => '<b>Phone</b>']);
+        $this->assertStringContainsString('&lt;b&gt;Phone', $page);
+        $answer = $device->create($optionsIn($page));
+        [, $page] = $post(['action' => 'confirm_passkey', 'passkey' => '{}']);
+        $this->assertStringContainsString('pas été acceptée', $page);
+        // The refusal used the challenge up.
+        $post(['action' => 'confirm_passkey', 'passkey' => $answer]);
+        $this->assertSame([], $mfa->passkeys($userId));
+        [, $page] = $post(['action' => 'confirm_passkey', 'passkey' => $device->create($optionsIn($this->send('security.php')[1]))]);
+        $this->assertStringContainsString('La passkey est ajoutée.', $page);
+        $this->assertSame(1, preg_match('/id="recovery-codes-list">([^<]+)</', $page, $match));
+        $codes = explode("\n", trim($match[1]));
+        $this->assertCount(MfaRepository::RECOVERY_CODES, $codes);
+        $this->assertFalse($this->isRemembered($laptop), 'a device remembered before the passkey is forgotten');
+
+        // Signing in: another passkey is refused, and so is a code by email.
+        $this->giveLoginCode($email);
+        $password();
+        [, $page] = $signIn($stranger);
+        $this->assertStringContainsString('pas été acceptée', $page);
+        [, $page] = $this->postLoginCode(['code' => '123456']);
+        $this->assertStringContainsString('Code incorrect', $page);
+        $answer = $device->get($optionsIn($this->send('login_code.php')[1]));
+        [$headers] = $this->postLoginCode(['action' => 'passkey', 'passkey' => $answer]);
+        $this->assertContains('Location: discover.php', $headers);
+        $password();
+        [, $page] = $this->postLoginCode(['action' => 'passkey', 'passkey' => $answer]);
+        $this->assertStringContainsString('pas été acceptée', $page, 'an answer works once');
+        [$headers] = $this->postLoginCode(['code' => $codes[0]]);
+        $this->assertContains('Location: discover.php', $headers);
+
+        // Turning the app on as well takes the passkey or a code, and keeps the recovery codes.
+        [, $page] = $post(['action' => 'start_app', 'current_password' => 'Password123!']);
+        $this->assertStringNotContainsString('id="app-secret"', $page);
+        [, $page] = $post(['action' => 'start_app', 'current_password' => 'Password123!', 'passkey' => $device->get($optionsIn($this->send('security.php')[1]))]);
+        $this->assertSame(1, preg_match('/id="app-secret">([A-Z2-7 ]+)</', $page, $match));
+        $totp = new \RobThree\Auth\TwoFactorAuth(new \RobThree\Auth\Providers\Qr\QRServerProvider());
+        [, $page] = $post(['action' => 'confirm_app', 'code' => $totp->getCode(str_replace(' ', '', $match[1]))]);
+        $this->assertTrue($mfa->hasApp($userId));
+        $this->assertStringNotContainsString('recovery-codes-list', $page);
+        $this->assertSame(9, $mfa->countRecoveryCodes($userId));
+
+        // Someone else's passkey cannot be deleted, nor one's own without a confirmation.
+        $id = $mfa->passkeys($userId)[0]['id'];
+        [, $otherEmail] = $this->createUser('student');
+        $mine = $this->cookie;
+        $this->cookie = '';
+        $this->login($otherEmail);
+        $post(['action' => 'delete_passkey:' . $id, 'current_password' => 'Password123!']);
+        $this->cookie = $mine;
+        $post(['action' => 'delete_passkey:' . $id, 'current_password' => 'Password123!']);
+        $this->assertCount(1, $mfa->passkeys($userId));
+        [$headers] = $post(['action' => 'delete_passkey:' . $id, 'current_password' => 'Password123!', 'code' => $codes[1]]);
+        $this->assertContains('Location: security.php?success=passkey_deleted', $headers);
+        $this->assertSame([], $mfa->passkeys($userId));
+        // The app remains: so do the recovery codes. They go with it.
+        $this->assertSame(8, $mfa->countRecoveryCodes($userId));
+        $post(['action' => 'disable_app', 'current_password' => 'Password123!', 'code' => $codes[2]]);
+        $this->assertFalse($mfa->isProtected($userId));
+        $this->assertSame(0, $mfa->countRecoveryCodes($userId));
+        $this->cookie = '';
+        $this->login($email); // by email again
+
+        $logs = $this->db->prepare("SELECT action FROM logs WHERE user_id = ? AND (action LIKE 'mfa%' OR action LIKE 'passkey%') AND status = 'success' ORDER BY id");
+        $logs->execute([$userId]);
+        $this->assertSame(['passkey_added', 'mfa_enabled', 'passkey_deleted', 'mfa_disabled'], $logs->fetchAll(PDO::FETCH_COLUMN));
     }
 
     /** Who did what, readable after the deletion of the account or the promotion concerned. */

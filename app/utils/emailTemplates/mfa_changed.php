@@ -4,15 +4,19 @@ require_once __DIR__ . '/layout.php';
 /**
  * Tells the owner of an account that its protection changed, so that an unauthorized change is noticed quickly.
  *
- * @param 'enabled'|'disabled'|'recovery_used'|'recovery_renewed' $event
+ * @param 'enabled'|'disabled'|'passkey_added'|'passkey_deleted'|'recovery_used'|'recovery_renewed' $event
  * @return array{subject: string, body: string}
  */
 function mfaChangedEmailTemplate(string $event): array
 {
+    $lastFr = 'Sans application ni passkey, un code par e-mail vous sera demandé à la connexion.';
+    $lastEn = 'Without an app or a passkey, you will be asked for a code sent by email when signing in.';
     [$fr, $en] = match ($event) {
         'enabled' => ['L’application d’authentification a été activée sur votre compte.', 'The authentication app was turned on for your account.'],
-        'disabled' => ['L’application d’authentification a été désactivée sur votre compte. Un code par e-mail vous sera demandé à la connexion.',
-            'The authentication app was turned off for your account. You will be asked for a code sent by email when signing in.'],
+        'disabled' => ['L’application d’authentification a été désactivée sur votre compte. ' . $lastFr,
+            'The authentication app was turned off for your account. ' . $lastEn],
+        'passkey_added' => ['Une passkey a été ajoutée à votre compte.', 'A passkey was added to your account.'],
+        'passkey_deleted' => ['Une passkey a été supprimée de votre compte. ' . $lastFr, 'A passkey was deleted from your account. ' . $lastEn],
         'recovery_used' => ['Un code de secours vient d’être utilisé pour accéder à votre compte. Il ne fonctionnera plus.',
             'A recovery code was just used to access your account. It no longer works.'],
         'recovery_renewed' => ['De nouveaux codes de secours ont été créés. Les anciens ne fonctionnent plus.',

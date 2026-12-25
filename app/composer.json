@@ -14,7 +14,8 @@
         "ext-mbstring": "*",
         "robthree/twofactorauth": "^3.0",
         "chillerlan/php-qrcode": "^6.0",
-        "ext-sodium": "*"
+        "ext-sodium": "*",
+        "web-auth/webauthn-lib": "^5.2"
     },
     "config": {
         "optimize-autoloader": true
