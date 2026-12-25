@@ -41,7 +41,7 @@ CREATE TABLE promotions (
     created_by UUID DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
-    FOREIGN KEY (university_id) REFERENCES universities(id) ON DELETE RESTRICT
+    CONSTRAINT promotions_university_fk FOREIGN KEY (university_id) REFERENCES universities(id) ON DELETE RESTRICT
 );
 
 CREATE TABLE promotion_members (
