@@ -6,6 +6,8 @@ namespace Tests\Support;
 final class SoftwarePasskey
 {
     public int $counter = 0;
+    /** Whether it checks who uses it (fingerprint, face or PIN). */
+    public bool $verifiesUser = true;
     private readonly \OpenSSLAsymmetricKey $key;
     private readonly string $id;
 
@@ -35,7 +37,7 @@ final class SoftwarePasskey
     {
         $options = json_decode($options, true, flags: JSON_THROW_ON_ERROR);
         $clientData = $this->clientData('webauthn.get', $options['challenge']);
-        $data = $this->authenticatorData($options['rpId'], 0x05);
+        $data = $this->authenticatorData($options['rpId'], $this->verifiesUser ? 0x05 : 0x01);
         openssl_sign($data . hash('sha256', $clientData, true), $signature, $this->key, OPENSSL_ALGO_SHA256);
         return $this->answer([
             'clientDataJSON' => self::encode($clientData),

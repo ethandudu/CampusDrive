@@ -1,7 +1,9 @@
 <?php
 use CampusDrive\Infrastructure\Database\LogRepository;
+use CampusDrive\Infrastructure\Database\MfaRepository;
 use CampusDrive\Infrastructure\Database\RateLimitRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
+use CampusDrive\Infrastructure\Security\Passkeys;
 
 require_once 'utils/db.php';
 
@@ -13,6 +15,7 @@ require_once 'utils/i18n.php';
 require_once 'utils/input.php';
 require_once 'utils/captcha.php';
 require_once 'utils/sign_in.php';
+require_once 'utils/passkeys.php';
 
 serveCaptchaImage();
 
@@ -62,6 +65,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_SESSION['user_id']) && $mess
     exit;
 }
 
+$signInWithPasskey = false;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
@@ -76,6 +80,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
+    $signInWithPasskey = inputString($_POST, 'action') === 'passkey';
+}
+
+if ($signInWithPasskey) {
+    // Neither the limits on passwords nor the captcha apply: a passkey cannot be guessed, and its owner can still
+    // sign in while someone else is trying passwords on the account.
+    $userId = (new MfaRepository())->signInWithPasskey(inputString($_POST, 'passkey'), takePasskeyChallenge());
+    $user = $userId === null ? null : $userRepository->getUserDetails($userId);
+    if ($user !== null) {
+        completeSignIn($user, inputString($_POST, 'remember') === '1', $returnPath);
+    }
+    $logRepository->log(LogRepository::ACTION_MFA_REFUSED, false);
+    $error = t('passkey_sign_in_refused');
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $email = inputString($_POST, 'email');
     // The account rather than the address typed: several spellings can lead to the same account. An unknown
     // address is limited in the same way, so that the answer does not reveal whether it is registered.
@@ -175,6 +193,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <?= t('request_password_reset') ?>
                         </button>
                     </form>
+                    <hr>
+                    <form method="POST" action="login.php<?= $nextQuery === '' ? '' : '?' . htmlspecialchars($nextQuery, ENT_QUOTES, 'UTF-8') ?>" id="passkey-form"
+                          <?= passkeyFormAttributes('get', Passkeys::fromConfig()->requestOptions(passkeyChallenge(), [])) ?>>
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
+                        <input type="hidden" name="action" value="passkey">
+                        <input type="hidden" name="passkey">
+                        <input type="hidden" name="remember">
+                        <div class="passkey-error alert alert-warning" role="alert" hidden></div>
+                        <button type="submit" class="btn btn-outline-primary w-100"><?= t('passkey_sign_in') ?></button>
+                    </form>
                     <div class="mt-3 text-center">
                         <a href="register.php" class="text-decoration-none"><?= t('create_account') ?></a>
                     </div>
@@ -188,5 +216,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
     </div>
 </div>
+<script>
+    // The "stay signed in" box of the password form is worth for the passkey too.
+    document.getElementById('passkey-form').addEventListener('submit', event => {
+        event.target.elements.remember.value = document.getElementById('remember').checked ? '1' : '';
+    });
+</script>
+<script src="assets/js/passkeys.js"></script>
 </body>
 </html>

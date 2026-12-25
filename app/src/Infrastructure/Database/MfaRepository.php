@@ -123,10 +123,25 @@ final class MfaRepository extends DatabaseRepository
         });
     }
 
-    /** Whether the browser's answer to $challenge comes from a passkey of the account. */
-    public function usePasskey(string $userId, string $response, string $challenge): bool
+    /** @return string|null the account whose passkey answered $challenge, when it is used instead of the password */
+    public function signInWithPasskey(string $response, string $challenge): ?string
     {
-        $used = Passkeys::fromConfig()->verify($response, $challenge, $userId, array_column($this->passkeys($userId), 'credential'));
+        $stmt = $this->connection()->prepare(
+            'SELECT p.user_id FROM passkeys p JOIN users u ON u.id = p.user_id WHERE p.credential_hash = ? AND u.activation_token IS NULL'
+        );
+        $stmt->execute([Passkeys::identifyAnswer($response)]);
+        $userId = $stmt->fetchColumn();
+        return is_string($userId) && $this->usePasskey($userId, $response, $challenge, true) ? $userId : null;
+    }
+
+    /**
+     * Whether the browser's answer to $challenge comes from a passkey of the account.
+     *
+     * @param bool $alone whether the passkey replaces the password too
+     */
+    public function usePasskey(string $userId, string $response, string $challenge, bool $alone = false): bool
+    {
+        $used = Passkeys::fromConfig()->verify($response, $challenge, $userId, array_column($this->passkeys($userId), 'credential'), $alone);
         if ($used === null) {
             return false;
         }

@@ -29,7 +29,8 @@ use Webauthn\PublicKeyCredentialUserEntity;
 
 /**
  * The WebAuthn exchanges with the browser. Passkeys only work on the site they were created on: the host of
- * APP_BASE_URL. They come after the password, so a security key without a PIN is accepted.
+ * APP_BASE_URL. After the password, a security key without a PIN is accepted. Without the password, the device must
+ * check who uses it (fingerprint, face or PIN), so that holding it is not enough.
  *
  * A passkey is kept as the JSON returned by register() and verify(); it holds no secret.
  */
@@ -74,6 +75,13 @@ final class Passkeys
         return hash('sha256', (string) (json_decode($passkey, true)['publicKeyCredentialId'] ?? ''));
     }
 
+    /** The same, for the passkey a browser's answer says it comes from. */
+    public static function identifyAnswer(string $response): string
+    {
+        $id = strlen($response) <= self::MAX_RESPONSE_LENGTH ? json_decode($response, true)['rawId'] ?? null : null;
+        return hash('sha256', is_string($id) ? $id : '');
+    }
+
     /**
      * @param list<string> $existing the passkeys of the account: a device that holds one of them refuses
      * @return string JSON for navigator.credentials.create()
@@ -99,21 +107,23 @@ final class Passkeys
     }
 
     /**
-     * @param list<string> $passkeys
+     * @param list<string> $passkeys the passkeys of the account, or none if it is not known yet: the device then
+     *                               offers the ones it holds for this site
      * @return string JSON for navigator.credentials.get()
      */
     public function requestOptions(string $challenge, array $passkeys): string
     {
-        return $this->toJson($this->request($challenge, $passkeys));
+        return $this->toJson($this->request($challenge, $passkeys, $passkeys === []));
     }
 
     /**
      * @param list<string> $passkeys the passkeys of the account
+     * @param bool $alone whether the passkey replaces the password too
      * @return string|null the passkey used, updated, or null if the browser's answer is refused
      */
-    public function verify(string $response, string $challenge, string $userId, array $passkeys): ?string
+    public function verify(string $response, string $challenge, string $userId, array $passkeys, bool $alone = false): ?string
     {
-        return $this->attempt($response, $challenge, function ($answer, string $credentialId) use ($challenge, $userId, $passkeys): string {
+        return $this->attempt($response, $challenge, function ($answer, string $credentialId) use ($challenge, $userId, $passkeys, $alone): string {
             if (!$answer instanceof AuthenticatorAssertionResponse) {
                 throw new RuntimeException('not a sign-in');
             }
@@ -121,7 +131,7 @@ final class Passkeys
                 $record = $this->record($passkey);
                 if (hash_equals($record->publicKeyCredentialId, $credentialId)) {
                     return $this->toJson(AuthenticatorAssertionResponseValidator::create($this->ceremonies->requestCeremony())
-                        ->check($record, $answer, $this->request($challenge, $passkeys), $this->host, $userId));
+                        ->check($record, $answer, $this->request($challenge, $passkeys, $alone), $this->host, $userId));
                 }
             }
             throw new RuntimeException('not a passkey of the account');
@@ -158,13 +168,14 @@ final class Passkeys
     }
 
     /** @param list<string> $passkeys */
-    private function request(string $challenge, array $passkeys): PublicKeyCredentialRequestOptions
+    private function request(string $challenge, array $passkeys, bool $alone): PublicKeyCredentialRequestOptions
     {
         return PublicKeyCredentialRequestOptions::create(
             $challenge,
             $this->host,
             array_map(fn(string $passkey) => $this->record($passkey)->getPublicKeyCredentialDescriptor(), $passkeys),
-            PublicKeyCredentialRequestOptions::USER_VERIFICATION_REQUIREMENT_PREFERRED,
+            $alone ? PublicKeyCredentialRequestOptions::USER_VERIFICATION_REQUIREMENT_REQUIRED
+                : PublicKeyCredentialRequestOptions::USER_VERIFICATION_REQUIREMENT_PREFERRED,
         );
     }
 

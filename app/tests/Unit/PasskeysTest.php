@@ -51,6 +51,25 @@ final class PasskeysTest extends TestCase
         $this->assertNotNull($passkeys->verify($known->get($passkeys->requestOptions($challenge, [$passkey])), $challenge, self::USER, [$passkey]));
     }
 
+    public function testWithoutThePasswordTheDeviceMustCheckWhoUsesIt(): void
+    {
+        [$passkeys, $device, $passkey] = $this->registered('https://campus.example');
+        $challenge = random_bytes(32);
+        $options = $passkeys->requestOptions($challenge, []);
+        $this->assertSame('required', json_decode($options, true)['userVerification']);
+        $answer = $device->get($options);
+        $this->assertSame(Passkeys::identify($passkey), Passkeys::identifyAnswer($answer));
+        $this->assertNotNull($passkeys->verify($answer, $challenge, self::USER, [$passkey], true));
+
+        $device->verifiesUser = false;
+        $answer = $device->get($options);
+        $this->assertNull($passkeys->verify($answer, $challenge, self::USER, [$passkey], true));
+        $this->assertNotNull($passkeys->verify($answer, $challenge, self::USER, [$passkey]), 'enough after the password');
+        foreach (['', '{}', 'null', '"x"', '{"rawId":["a"]}', str_repeat('a', 30000)] as $response) {
+            $this->assertSame(hash('sha256', ''), Passkeys::identifyAnswer($response));
+        }
+    }
+
     public function testAnythingElseIsRefused(): void
     {
         [$passkeys, $device, $passkey] = $this->registered('http://localhost:8080');

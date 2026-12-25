@@ -26,6 +26,7 @@ if ($user === null) {
     header('Location: login.php');
     exit;
 }
+$signIn = $_SESSION['pending_sign_in'];
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
@@ -51,7 +52,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     if ($protected && $action === 'passkey') {
         if ($mfa->usePasskey((string) $user['id'], inputString($_POST, 'passkey'), takePasskeyChallenge())) {
-            completeSignIn($user);
+            completeSignIn($user, $signIn['remember'], $signIn['return_path']);
         }
         (new LogRepository())->log(LogRepository::ACTION_MFA_REFUSED, false, (string) $user['id']);
         $error = t('passkey_refused');
@@ -63,7 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             (new Mailer())->sendMail(html_entity_decode((string) $user['email'], ENT_QUOTES, 'UTF-8'), $message['subject'], $message['body']);
         }
         if ($method !== null) {
-            completeSignIn($user);
+            completeSignIn($user, $signIn['remember'], $signIn['return_path']);
         }
         (new LogRepository())->log(LogRepository::ACTION_MFA_REFUSED, false, (string) $user['id']);
         $error = t($locked ? 'mfa_code_locked' : 'mfa_code_invalid');
@@ -73,7 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $hadCode = $codes->pending((string) $user['id']) !== null;
         if ($codes->consume((string) $user['id'], (string) preg_replace('/\s+/', '', inputString($_POST, 'code')))) {
-            completeSignIn($user);
+            completeSignIn($user, $signIn['remember'], $signIn['return_path']);
         }
         (new LogRepository())->log(LogRepository::ACTION_LOGIN_CODE_REFUSED, false, (string) $user['id']);
         $error = $hadCode ? t('login_code_invalid') : '';

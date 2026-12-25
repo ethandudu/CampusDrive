@@ -14,7 +14,8 @@ require_once __DIR__ . '/emailTemplates/login_code.php';
 
 /*
  * A sign-in in two steps: the password (login.php), then a passkey or a code of the authentication app if
- * the account has one, otherwise a code sent by email (login_code.php). Between the two, the session only holds who gave the right password; no page considers that person as signed in.
+ * the account has one, otherwise a code sent by email (login_code.php). Between the two, the session only holds who
+ * gave the right password; no page considers that person as signed in. A passkey can also replace both (login.php).
  */
 
 /** Seconds to enter the code after the password, long enough to wait for a second code. */
@@ -64,21 +65,20 @@ function sendLoginCode(array $user): ?bool
     return $sent;
 }
 
-/** Opens the session once both steps are done, and goes to the page asked before the sign-in or to the home page. */
-function completeSignIn(array $user): never
+/** Opens the session once the sign-in is complete, and goes to the page asked before the sign-in or to the home page. */
+function completeSignIn(array $user, bool $remember, ?string $returnPath): never
 {
-    $pending = $_SESSION['pending_sign_in'];
     unset($_SESSION['pending_sign_in']);
     (new LogRepository())->logLogin(true, (string) $user['id'], $user['email']);
     (new UserRepository())->recordLogin((string) $user['id']);
     startAuthenticatedSession($user);
     // Whoever was remembered on this device no longer is.
     forgetDevice();
-    if ($pending['remember']) {
+    if ($remember) {
         rememberDevice($user);
     }
     $_SESSION['locale'] = array_key_exists($user['language'] ?? '', SUPPORTED_LOCALES) ? $user['language'] : DEFAULT_LOCALE;
-    header('Location: ' . ($pending['return_path'] ?? userHomePage((string) $user['id'], (string) $user['role'])));
+    header('Location: ' . ($returnPath ?? userHomePage((string) $user['id'], (string) $user['role'])));
     exit;
 }
 

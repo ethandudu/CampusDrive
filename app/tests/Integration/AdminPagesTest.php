@@ -5,6 +5,7 @@ namespace Tests\Integration;
 use CampusDrive\Infrastructure\Database\LoginCodeRepository;
 use CampusDrive\Infrastructure\Database\MfaRepository;
 use CampusDrive\Infrastructure\Database\RateLimitRepository;
+use CampusDrive\Infrastructure\Security\Passkeys;
 use PDO;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\SoftwarePasskey;
@@ -1454,6 +1455,87 @@ final class AdminPagesTest extends TestCase
         $logs = $this->db->prepare("SELECT action FROM logs WHERE user_id = ? AND (action LIKE 'mfa%' OR action LIKE 'passkey%') AND status = 'success' ORDER BY id");
         $logs->execute([$userId]);
         $this->assertSame(['passkey_added', 'mfa_enabled', 'passkey_deleted', 'mfa_disabled'], $logs->fetchAll(PDO::FETCH_COLUMN));
+    }
+
+    /** Adds a passkey to the account, without the pages. */
+    private function givePasskey(string $userId, string $email): SoftwarePasskey
+    {
+        $site = getenv('APP_BASE_URL') ?: 'https://campusdrive.fr';
+        $url = parse_url($site);
+        $device = new SoftwarePasskey($url['scheme'] . '://' . $url['host'] . (isset($url['port']) ? ':' . $url['port'] : ''));
+        $passkeys = new Passkeys($site);
+        $challenge = random_bytes(32);
+        $passkey = $passkeys->register($device->create($passkeys->creationOptions($challenge, $userId, $email, [])), $challenge, $userId, $email, []);
+        $this->assertNotNull($passkey);
+        (new MfaRepository($this->db))->addPasskey($userId, $passkey, 'Test');
+        return $device;
+    }
+
+    public function testAPasskeySignsInFromTheLoginPageWithoutThePassword(): void
+    {
+        [$studentId, $studentEmail] = $this->createUser('student');
+        [$adminId, $adminEmail] = $this->createUser('admin');
+        $student = $this->givePasskey($studentId, $studentEmail);
+        $admin = $this->givePasskey($adminId, $adminEmail);
+        $answer = '';
+        $signIn = function (SoftwarePasskey $passkey, array $fields = [], string $query = '') use (&$answer): array {
+            $this->cookie = '';
+            [, $page] = $this->send('login.php' . $query);
+            $this->assertSame(1, preg_match('/data-options="([^"]+)"/', $page, $options));
+            preg_match('/name="csrf_token" value="([^"]+)"/', $page, $csrf);
+            $answer = $passkey->get(html_entity_decode($options[1], ENT_QUOTES, 'UTF-8'));
+            return $this->send('login.php' . $query, $fields + ['csrf_token' => $csrf[1], 'action' => 'passkey', 'passkey' => $answer]);
+        };
+        $remembers = static fn(array $headers): bool => preg_grep('/^Set-Cookie: campusdrive_remember=[0-9a-f]{64}/', $headers) !== [];
+
+        [$headers] = $signIn($student);
+        $this->assertContains('Location: discover.php', $headers);
+        $this->assertFalse($remembers($headers));
+        [, $settings] = $this->send('settings.php');
+        $this->assertStringContainsString($studentEmail, $settings);
+
+        [$headers] = $signIn($student, ['remember' => '1']);
+        $this->assertTrue($remembers($headers));
+        [$headers] = $signIn($admin, ['remember' => '1']);
+        $this->assertContains('Location: admin.php', $headers);
+        $this->assertFalse($remembers($headers), 'an administrator is never remembered');
+        $next = 'invitation.php?token=' . str_repeat('a', 64);
+        [$headers] = $signIn($student, [], '?next=' . urlencode($next));
+        $this->assertContains('Location: ' . $next, $headers);
+
+        // Someone is trying passwords on the account: its owner can still sign in.
+        $limits = new RateLimitRepository($this->db);
+        for ($i = 0; $i <= RateLimitRepository::LOGIN_ACCOUNT_MAX; $i++) {
+            $limits->hit('login_account', $studentId, RateLimitRepository::LOGIN_WINDOW);
+        }
+        [$headers] = $signIn($student);
+        $this->assertContains('Location: discover.php', $headers);
+        $limits->clear('login_account', $studentId);
+
+        // Refused: an answer already used, an unknown passkey, a device that did not check who uses it, anything else.
+        $used = $answer;
+        $refused = function (array $response): void {
+            $this->assertStringContainsString('n’a pas été acceptée', $response[1]);
+            [$headers] = $this->send('settings.php');
+            $this->assertContains('Location: login.php', $headers);
+        };
+        $refused($signIn($student, ['passkey' => $used]));
+        $refused($signIn(new SoftwarePasskey($student->origin)));
+        $refused($signIn($student, ['passkey' => '{"rawId":["a"]}']));
+        $student->verifiesUser = false;
+        $refused($signIn($student));
+        $student->verifiesUser = true;
+        [$headers, $page] = $signIn($student, ['csrf_token' => 'wrong']);
+        $this->assertStringNotContainsString('Location:', implode("\n", $headers));
+        $this->db->prepare("UPDATE users SET activation_token = 'x' WHERE id = ?")->execute([$studentId]);
+        $refused($signIn($student));
+        $this->db->prepare('UPDATE users SET activation_token = NULL WHERE id = ?')->execute([$studentId]);
+        (new MfaRepository($this->db))->deletePasskey($studentId, (new MfaRepository($this->db))->passkeys($studentId)[0]['id']);
+        $refused($signIn($student));
+
+        $logs = $this->db->prepare("SELECT COUNT(*) FROM logs WHERE user_id = ? AND action = 'login' AND status = 'success'");
+        $logs->execute([$studentId]);
+        $this->assertSame(4, (int) $logs->fetchColumn());
     }
 
     /** Who did what, readable after the deletion of the account or the promotion concerned. */
