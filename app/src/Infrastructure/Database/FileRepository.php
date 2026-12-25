@@ -275,7 +275,8 @@ final class FileRepository extends DatabaseRepository
     public function searchFiles(string $searchTerm, string $promotion_id): array
     {
         $stmt = $this->connection()->prepare("SELECT f.id, f.created_at, f.folder_id, f.original_name FROM files f WHERE f.promotion_id = ? AND f.status = 'approved' AND f.original_name LIKE ? ORDER BY f.created_at DESC");
-        $stmt->execute([$promotion_id, '%' . InputSanitizer::sanitize($searchTerm) . '%']);
+        // File names are stored as is, unlike folder names.
+        $stmt->execute([$promotion_id, '%' . trim($searchTerm) . '%']);
         return $this->withPaths($stmt->fetchAll(), $promotion_id, 'folder_id');
     }
 

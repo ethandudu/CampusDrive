@@ -165,6 +165,20 @@ final class FileAccessControlTest extends TestCase
         }
     }
 
+    public function testSearchFindsNamesWithSpecialCharacters(): void
+    {
+        [$promotion, $user] = $this->createPromotionWithUploader('ACL A');
+        $file = $this->createFile($promotion, $user);
+        $this->files->approvePromotionFile($promotion, $file);
+        $this->assertTrue($this->promotions->renamePromotionFile($file, $promotion, "L'examen R&D.pdf"));
+        $folder = $this->files->createFolder($promotion, null, "L'examen R&D");
+
+        foreach (["l'examen", 'R&D', " L'examen R&D "] as $term) {
+            $this->assertSame([$file], array_column($this->files->searchFiles($term, $promotion), 'id'), $term);
+            $this->assertSame([$folder], array_column($this->files->searchFolders($term, $promotion), 'id'), $term);
+        }
+    }
+
     public function testCanDeleteOwnFolderContainingFilesAndSubfolders(): void
     {
         [$promoA, $userA] = $this->createPromotionWithUploader('ACL A');
