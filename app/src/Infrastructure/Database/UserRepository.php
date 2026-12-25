@@ -20,10 +20,11 @@ final class UserRepository extends DatabaseRepository
      * the returned one is for the email.
      *
      * @param string $language the one the person was using the site in
+     * @param bool $dyslexicMode likewise
      * @return array{id: string, activation_token: ?string}
      * @throws InvalidArgumentException if the address is invalid or already registered
      */
-    public function createUser(string $email, string $password, bool $emailVerified = false, string $language = 'fr'): array
+    public function createUser(string $email, string $password, bool $emailVerified = false, string $language = 'fr', bool $dyslexicMode = false): array
     {
         if (!InputSanitizer::isValidEmail($email)) {
             throw new InvalidArgumentException("Adresse email invalide.");
@@ -38,8 +39,8 @@ final class UserRepository extends DatabaseRepository
             throw new \RuntimeException('Could not generate a user UUID.');
         }
 
-        $stmt = $this->connection()->prepare("INSERT INTO users (id, email, password, role, activation_token, language) VALUES (?, ?, ?, 'student', ?, ?)");
-        $stmt->execute([$id, InputSanitizer::sanitize($email), $password, $activationToken === null ? null : hash('sha256', $activationToken), $language]);
+        $stmt = $this->connection()->prepare("INSERT INTO users (id, email, password, role, activation_token, language, dyslexic_mode) VALUES (?, ?, ?, 'student', ?, ?, ?)");
+        $stmt->execute([$id, InputSanitizer::sanitize($email), $password, $activationToken === null ? null : hash('sha256', $activationToken), $language, (int) $dyslexicMode]);
         return ['id' => $id, 'activation_token' => $activationToken];
     }
 
@@ -218,6 +219,12 @@ final class UserRepository extends DatabaseRepository
 
         $stmt = $this->connection()->prepare('UPDATE users SET language = ? WHERE id = ?');
         return $stmt->execute([$language, $userId]);
+    }
+
+    public function updateUserDyslexicMode(string $userId, bool $enabled): bool
+    {
+        $stmt = $this->connection()->prepare('UPDATE users SET dyslexic_mode = ? WHERE id = ?');
+        return $stmt->execute([(int) $enabled, $userId]);
     }
 
     /** Whether an account waits for its activation with this token. */

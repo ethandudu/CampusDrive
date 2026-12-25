@@ -277,6 +277,7 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
     <title><?= t('ambassador_area') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light">
 <?php $headerPage = 'ambassador'; $headerPromotion = $promo; $headerRole = MembershipRepository::ROLE_AMBASSADOR; require 'utils/app_header.php'; ?>

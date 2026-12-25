@@ -1698,6 +1698,40 @@ final class AdminPagesTest extends TestCase
         $this->assertStringContainsString('<html lang="en">', $this->send('settings.php')[1]);
     }
 
+    public function testDyslexicModeIsKeptByTheAccount(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        $stylesheet = '<link href="/assets/css/dyslexic.css" rel="stylesheet">';
+        $choose = function (string $page, string $action, array $fields): void {
+            [, $body] = $this->send($page);
+            $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $body, $match), $page);
+            $this->send($page, ['csrf_token' => $match[1], 'action' => $action] + $fields);
+        };
+        $mode = $this->db->prepare('SELECT dyslexic_mode FROM users WHERE id = ?');
+        $stored = function () use ($mode, $userId): int {
+            $mode->execute([$userId]);
+            return (int) $mode->fetchColumn();
+        };
+
+        $choose('index.php', 'change_display', ['dyslexic_mode' => '1']); // not signed in: only this visit
+        $this->assertStringContainsString($stylesheet, $this->send('login.php')[1]);
+        $this->assertSame(0, $stored());
+
+        $this->login($email); // the setting of the account wins
+        $this->assertStringNotContainsString($stylesheet, $this->send('settings.php')[1]);
+        $choose('settings.php', 'update_display', ['dyslexic_mode' => '1']);
+        $this->assertSame(1, $stored());
+
+        $this->cookie = '';
+        $this->login($email);
+        $this->assertStringContainsString($stylesheet, $this->send('settings.php')[1]);
+        $choose('settings.php', 'update_display', []); // unchecked box
+        $this->assertSame(0, $stored());
+        $this->assertStringNotContainsString($stylesheet, $this->send('settings.php')[1]);
+        $choose('index.php', 'change_display', ['dyslexic_mode' => '1']);
+        $this->assertSame(1, $stored());
+    }
+
     /** Who did what, readable after the deletion of the account or the promotion concerned. */
     public function testSensitiveActionsAreLogged(): void
     {

@@ -266,6 +266,10 @@ BEGIN
         SET last_login_at = CURRENT_TIMESTAMP
         WHERE last_login_at IS NULL;
 
+        -- The site in the OpenDyslexic font.
+        ALTER TABLE users
+            ADD COLUMN IF NOT EXISTS dyslexic_mode BOOLEAN NOT NULL DEFAULT FALSE AFTER language;
+
         -- What an action concerned, beyond the account that performed it (membership changes).
         ALTER TABLE logs
             ADD COLUMN IF NOT EXISTS details VARCHAR(500) DEFAULT NULL AFTER ip_address;

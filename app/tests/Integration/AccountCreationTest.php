@@ -141,6 +141,15 @@ final class AccountCreationTest extends TestCase
         $this->assertSame('en', $this->users->getUserDetails($id)['language']);
     }
 
+    public function testAnAccountKeepsTheDyslexicModeOfItsRegistration(): void
+    {
+        $password = password_hash('Secret123!', PASSWORD_DEFAULT);
+        $id = $this->users->createUser($this->email(), $password, dyslexicMode: true)['id'];
+        $this->assertSame(1, (int) $this->users->getUserDetails($id)['dyslexic_mode']);
+        $id = $this->users->createUser($this->email(), $password)['id'];
+        $this->assertSame(0, (int) $this->users->getUserDetails($id)['dyslexic_mode']);
+    }
+
     public function testAnInvitationCanOnlyBeUsedOnce(): void
     {
         $token = $this->invitation();

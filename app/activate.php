@@ -52,6 +52,7 @@ function activationEscape(string $value): string { return htmlspecialchars($valu
     <title><?= t('activate_account') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light d-flex align-items-center vh-100">
 <main class="container">

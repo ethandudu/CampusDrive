@@ -94,6 +94,7 @@ $csrf = htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8');
     <title><?= t('login_code_title') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light d-flex align-items-center vh-100">
 <main class="container">

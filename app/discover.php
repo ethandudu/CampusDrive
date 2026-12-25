@@ -113,6 +113,7 @@ function hubEscape(string $value): string { return htmlspecialchars($value, ENT_
     <title><?= t('hub') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light">
 <?php $headerPage = 'hub'; require 'utils/app_header.php'; ?>

@@ -136,7 +136,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($consumed === null) {
                         throw new \InvalidArgumentException(t('invalid_invitation'));
                     }
-                    $user = $userRepository->createUser($email, $password, emailVerified: true, language: locale());
+                    $user = $userRepository->createUser($email, $password, emailVerified: true, language: locale(), dyslexicMode: dyslexicMode());
                     (new MembershipRepository($connection))->addMember((string) $consumed['promotion_id'], $user['id']);
                     $connection->commit();
                 } catch (\Throwable $e) {
@@ -147,7 +147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 sendUserEmail($userRepository->getUserDetails($user['id']), 'welcome', ['email' => html_entity_decode($email, ENT_QUOTES, 'UTF-8')]);
                 header("Location: login.php?registered=1");
             } else {
-                $user = $userRepository->createUser($email, $password, language: locale());
+                $user = $userRepository->createUser($email, $password, language: locale(), dyslexicMode: dyslexicMode());
                 $logRepository->logRegister(true, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
                 $activationLink = rtrim(APP_BASE_URL, '/') . '/activate.php?token=' . urlencode((string) $user['activation_token']);
                 sendUserEmail($userRepository->getUserDetails($user['id']), 'activate_account',
@@ -171,6 +171,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <title><?= t('register') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light d-flex align-items-start min-vh-100 py-4">
 <div class="container">

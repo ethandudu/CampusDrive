@@ -197,6 +197,7 @@ function adminUserMemberships(array $user): string
     <title><?= t('manage_users') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light">
 <?php require 'utils/admin_header.php'; ?>

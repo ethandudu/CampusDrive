@@ -1,0 +1,43 @@
+<?php
+
+namespace Tests\Unit;
+
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/../../utils/display.php';
+
+final class DisplayTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        $_SESSION = [];
+    }
+
+    protected function tearDown(): void
+    {
+        $_SESSION = [];
+    }
+
+    public function testDyslexicModeIsOffByDefault(): void
+    {
+        $this->assertSame('', displayStylesheet());
+        $_SESSION['dyslexic_mode'] = true;
+        $this->assertStringContainsString('/assets/css/dyslexic.css', displayStylesheet());
+    }
+
+    public function testEveryPageLoadsTheDisplayStylesheetLast(): void
+    {
+        $pages = array_filter(glob(__DIR__ . '/../../*.php'), static fn (string $file): bool => str_contains(file_get_contents($file), '</head>'));
+        $this->assertNotEmpty($pages);
+        foreach ($pages as $page) {
+            $this->assertMatchesRegularExpression('/<\?= displayStylesheet\(\) \?>\s*<\/head>/', file_get_contents($page), basename($page));
+        }
+    }
+
+    public function testTheStylesheetPointsToTheFont(): void
+    {
+        $css = __DIR__ . '/../../assets/css/';
+        $this->assertSame(1, preg_match('/url\("([^"]+)"\)/', file_get_contents($css . 'dyslexic.css'), $match));
+        $this->assertFileExists($css . $match[1]);
+    }
+}

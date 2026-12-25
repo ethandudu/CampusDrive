@@ -114,6 +114,7 @@ function adminPromotionPageEscape(string $value): string { return htmlspecialcha
     <title><?= adminPromotionPageEscape($promotionName) ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light">
 <?php require 'utils/admin_header.php'; ?>

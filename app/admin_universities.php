@@ -83,6 +83,7 @@ function adminUniversityEscape(string $value): string { return htmlspecialchars(
     <title><?= t('manage_universities') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light">
 <?php require 'utils/admin_header.php'; ?>

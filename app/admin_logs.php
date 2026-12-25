@@ -55,6 +55,7 @@ $hasFilters = $filters['search'] !== '' || $filters['action'] !== '' || $filters
     <title><?= t('admin_logs') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light">
 <?php require 'utils/admin_header.php'; ?>

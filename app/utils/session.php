@@ -7,6 +7,7 @@ use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Session\SessionPolicy;
 
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/display.php';
 
 const REMEMBER_COOKIE = 'campusdrive_remember';
 
@@ -119,6 +120,7 @@ function resumeRememberedSession(): void
     }
     startAuthenticatedSession($user);
     $_SESSION['locale'] = $user['language'];
+    $_SESSION['dyslexic_mode'] = (bool) $user['dyslexic_mode'];
     (new UserRepository())->recordLogin((string) $user['id']);
     (new LogRepository())->log(LogRepository::ACTION_LOGIN_REMEMBERED, true, (string) $user['id']);
 }

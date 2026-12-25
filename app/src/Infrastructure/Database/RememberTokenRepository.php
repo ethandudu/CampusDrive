@@ -28,11 +28,11 @@ final class RememberTokenRepository extends DatabaseRepository
         return $token;
     }
 
-    /** @return array{id: string, role: string, password: string, language: string}|null the account to sign in */
+    /** @return array{id: string, role: string, password: string, language: string, dyslexic_mode: int}|null the account to sign in */
     public function findUser(string $token): ?array
     {
         $stmt = $this->connection()->prepare(
-            "SELECT u.id, u.role, u.password, u.language, r.auth_fingerprint
+            "SELECT u.id, u.role, u.password, u.language, u.dyslexic_mode, r.auth_fingerprint
              FROM remember_tokens r JOIN users u ON u.id = r.user_id
              WHERE r.token_hash = ? AND r.expires_at > ? AND u.role <> 'admin' AND u.activation_token IS NULL"
         );

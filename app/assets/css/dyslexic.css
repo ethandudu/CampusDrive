@@ -1,0 +1,10 @@
+/* Loaded only in dyslexic mode (utils/display.php). Bootstrap takes its font and line height from these variables. */
+@font-face {
+    font-family: OpenDyslexic;
+    src: url("../OpenDyslexic-Regular.otf") format("opentype");
+    font-display: swap;
+}
+:root {
+    --bs-font-sans-serif: OpenDyslexic, system-ui, "Segoe UI", Arial, sans-serif;
+    --bs-body-line-height: 1.7;
+}

@@ -29,7 +29,7 @@ if (isset($_GET['error'])) {
     }
 } elseif (isset($_GET['success'])) {
     // Only known keys reach t(): the translations may contain trusted HTML.
-    if (in_array($_GET['success'], ['language_updated', 'promotion_left', 'ambassador_stepped_down'], true)) {
+    if (in_array($_GET['success'], ['language_updated', 'display_updated', 'promotion_left', 'ambassador_stepped_down'], true)) {
         $success = t($_GET['success']);
     }
 }
@@ -54,6 +54,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'updat
         header('Location: settings.php?success=language_updated');
         exit;
     }
+}
+
+// Handle display update
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'update_display') {
+    $dyslexicMode = inputString($_POST, 'dyslexic_mode') === '1';
+    $userRepository->updateUserDyslexicMode((string) $user['id'], $dyslexicMode);
+    $_SESSION['dyslexic_mode'] = $dyslexicMode;
+    header('Location: settings.php?success=display_updated');
+    exit;
 }
 
 // Handle account deletion
@@ -158,6 +167,7 @@ $lastAmbassadorOf = (new MembershipRepository())->promotionsWhereLastAmbassador(
     <title><?= t('settings') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light">
 <?php $headerPage = 'settings'; require 'utils/app_header.php'; ?>
@@ -236,6 +246,21 @@ $lastAmbassadorOf = (new MembershipRepository())->promotionsWhereLastAmbassador(
                                 <?php endforeach; ?>
                             </select>
                             <div class="form-text"><?= t('language_help') ?></div>
+                        </div>
+                        <button type="submit" class="btn btn-primary"><?= t('save') ?></button>
+                    </form>
+                </div>
+            </div>
+            <div class="card shadow-sm mb-4">
+                <div class="card-header bg-white fw-bold"><?= t('display') ?></div>
+                <div class="card-body">
+                    <form method="POST">
+                        <input type="hidden" name="action" value="update_display">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token']) ?>">
+                        <div class="form-check form-switch mb-3">
+                            <input type="checkbox" class="form-check-input" role="switch" id="dyslexic_mode" name="dyslexic_mode" value="1" aria-describedby="dyslexic_mode_help" <?= dyslexicMode() ? 'checked' : '' ?>>
+                            <label for="dyslexic_mode" class="form-check-label"><?= t('dyslexic_mode') ?></label>
+                            <div class="form-text" id="dyslexic_mode_help"><?= t('dyslexic_mode_help') ?></div>
                         </div>
                         <button type="submit" class="btn btn-primary"><?= t('save') ?></button>
                     </form>

@@ -10,11 +10,20 @@ if (empty($_SESSION['csrf_token'])) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST'
-    && ($_POST['action'] ?? '') === 'change_locale') {
+    && in_array($_POST['action'] ?? '', ['change_locale', 'change_display'], true)) {
     if (!isset($_POST['csrf_token'])
         || !is_string($_POST['csrf_token'])
         || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
+    }
+
+    if ($_POST['action'] === 'change_display') {
+        $_SESSION['dyslexic_mode'] = ($_POST['dyslexic_mode'] ?? '') === '1';
+        if (isset($_SESSION['user_id'])) {
+            (new UserRepository())->updateUserDyslexicMode((string) $_SESSION['user_id'], $_SESSION['dyslexic_mode']);
+        }
+        header('Location: index.php');
+        exit;
     }
 
     $newLocale = $_POST['locale'] ?? null;
@@ -113,18 +122,24 @@ $copy = locale() === 'en'
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link href="assets/css/site.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body>
 <nav class="navbar navbar-expand-lg navbar-light bg-white border-bottom">
     <div class="container">
         <a class="navbar-brand fw-bold text-primary" href="index.php">CampusDrive</a>
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
             <?php if (isset($_SESSION['user_id'])): ?>
                 <a class="btn btn-primary btn-sm" href="student.php"><?= htmlspecialchars($copy['my_space'], ENT_QUOTES, 'UTF-8') ?></a>
             <?php else: ?>
                 <a class="btn btn-outline-primary btn-sm" href="login.php"><?= htmlspecialchars($copy['sign_in'], ENT_QUOTES, 'UTF-8') ?></a>
                 <a class="btn btn-primary btn-sm" href="register.php"><?= htmlspecialchars($copy['create_account'], ENT_QUOTES, 'UTF-8') ?></a>
             <?php endif; ?>
+            <form method="post" action="index.php">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="action" value="change_display">
+                <button type="submit" class="btn btn-outline-secondary btn-sm<?= dyslexicMode() ? ' active' : '' ?>" name="dyslexic_mode" value="<?= dyslexicMode() ? '0' : '1' ?>" aria-pressed="<?= dyslexicMode() ? 'true' : 'false' ?>"><?= t('dyslexic_mode') ?></button>
+            </form>
             <form method="post" action="index.php">
                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
                 <input type="hidden" name="action" value="change_locale">
