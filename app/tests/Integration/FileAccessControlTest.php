@@ -144,6 +144,27 @@ final class FileAccessControlTest extends TestCase
         $this->assertNull($this->fileStatus($toReject));
     }
 
+    /** These lists go to every member as JSON; only the ambassadors' approval list names the uploader. */
+    public function testFileListsDoNotRevealTheUploader(): void
+    {
+        [$promotion, $user] = $this->createPromotionWithUploader('ACL A');
+        $folder = $this->files->createFolder($promotion, null, 'Folder');
+        foreach ([$this->createFile($promotion, $user), $this->createFile($promotion, $user, $folder)] as $file) {
+            $this->files->approvePromotionFile($promotion, $file);
+        }
+
+        $lists = [
+            'root' => $this->files->getPromotionFolderFiles(null, $promotion)['files'],
+            'folder' => $this->files->getPromotionFolderFiles($folder, $promotion)['files'],
+            'search' => $this->files->searchFiles('acl_', $promotion),
+        ];
+        foreach ($lists as $name => $files) {
+            $this->assertNotEmpty($files, $name);
+            $this->assertStringNotContainsString('@example.com', (string) json_encode($files), $name);
+            $this->assertStringNotContainsString($user, (string) json_encode($files), $name);
+        }
+    }
+
     public function testCanDeleteOwnFolderContainingFilesAndSubfolders(): void
     {
         [$promoA, $userA] = $this->createPromotionWithUploader('ACL A');
