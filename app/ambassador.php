@@ -117,7 +117,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['invite_email'])) {
     $promotionForInvite = $promotionRepository->getPromotionDetails($promotionId);
     $invitationLink = rtrim(APP_BASE_URL, '/') . '/invitation.php?token=' . urlencode($token);
     $invitationEmail = invitationEmailTemplate(html_entity_decode((string) ($promotionForInvite['name'] ?? ''), ENT_QUOTES, 'UTF-8'), $invitationLink);
-    new Mailer()->sendMail($_POST['invite_email'], $invitationEmail['subject'], $invitationEmail['body']);
+    $sent = (bool) (new Mailer())->sendMail($_POST['invite_email'], $invitationEmail['subject'], $invitationEmail['body']);
+    (new LogRepository())->logChange(LogRepository::ACTION_INVITATION_SENT, (string) $_SESSION['user_id'],
+        ['promotion' => ($promotionForInvite['name'] ?? '') . ' (' . $promotionId . ')', 'email' => $_POST['invite_email']], $sent);
     header('Location: ambassador.php' . $promotionQuery . '&success=invitation_sent');
     exit;
 }

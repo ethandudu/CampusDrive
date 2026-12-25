@@ -1,4 +1,5 @@
 <?php
+use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\SettingsRepository;
 
 require_once 'utils/db.php';
@@ -35,6 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $enabled = $submittedEnabled === '1';
         try {
             $repository->updateAnnouncement($text, $enabled);
+            (new LogRepository())->logChange(LogRepository::ACTION_ANNOUNCEMENT_CHANGED, (string) $_SESSION['user_id'], ['shown' => $enabled ? 'yes' : 'no']);
             header('Location: admin_settings.php?success=1');
             exit;
         } catch (InvalidArgumentException $e) {

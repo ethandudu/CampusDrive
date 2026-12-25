@@ -65,6 +65,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delet
     } else {
         try {
             if ($userRepository->deleteAccount((string) $user['id'])) {
+                (new LogRepository())->log(LogRepository::ACTION_ACCOUNT_DELETED, true, null, html_entity_decode((string) $user['email'], ENT_QUOTES, 'UTF-8'));
                 destroySession();
                 header('Location: index.php');
                 exit;
@@ -96,6 +97,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
         // The new hash invalidates every other session of this user; keep only the current device signed in.
         startAuthenticatedSession($userRepository->getSessionState((string) $_SESSION['user_id']));
 
+        (new LogRepository())->log(LogRepository::ACTION_PASSWORD_CHANGED, true, (string) $_SESSION['user_id']);
         $passwordChangedEmail = passwordChangedEmailTemplate();
         (new Mailer())->sendMail($user['email'], $passwordChangedEmail['subject'], $passwordChangedEmail['body']);
 
@@ -113,6 +115,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'revok
     } else {
         // Other sessions are bound to the previous hash; only this one is reopened with the new hash.
         startAuthenticatedSession($userRepository->getSessionState((string) $_SESSION['user_id']));
+        (new LogRepository())->log(LogRepository::ACTION_SESSIONS_REVOKED, true, (string) $_SESSION['user_id']);
         $success = t('sessions_revoked');
     }
 }

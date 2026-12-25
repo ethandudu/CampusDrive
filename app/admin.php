@@ -1,5 +1,6 @@
 <?php
 use CampusDrive\Infrastructure\Database\FileRepository;
+use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 
@@ -35,6 +36,8 @@ if (isset($_POST['approve_promo_id'])) {
 
     try {
         $promotionRepository->approvePromotion($promo_id);
+        (new LogRepository())->logChange(LogRepository::ACTION_PROMOTION_APPROVED, (string) $_SESSION['user_id'],
+            ['promotion' => ($promo_to_activate['name'] ?? '') . ' (' . $promo_id . ')']);
         if ($promo_to_activate && !empty($promo_to_activate['created_by'])) {
             $requester = $userRepository->getUserDetails((string) $promo_to_activate['created_by']);
             if ($requester && !empty($requester['email'])) {
@@ -59,6 +62,8 @@ if (isset($_POST['reject_promo_id'])) {
 
     if ($promo_to_reject && $promo_to_reject['status'] === 'pending'
         && $promotionRepository->deletePendingPromotion($promo_id)) {
+        (new LogRepository())->logChange(LogRepository::ACTION_PROMOTION_REJECTED, (string) $_SESSION['user_id'],
+            ['promotion' => $promo_to_reject['name'] . ' (' . $promo_id . ')']);
         if (!empty($promo_to_reject['created_by'])) {
             $requester = $userRepository->getUserDetails((string) $promo_to_reject['created_by']);
             if ($requester && !empty($requester['email'])) {

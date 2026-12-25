@@ -1,4 +1,5 @@
 <?php
+use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UniversityRepository;
@@ -20,6 +21,8 @@ if (empty($_SESSION['csrf_token'])) {
 }
 $users = new UserRepository();
 $promotions = new PromotionRepository();
+$logs = new LogRepository();
+$adminId = (string) $_SESSION['user_id'];
 $error = '';
 $search = isset($_GET['q']) && is_string($_GET['q']) ? trim($_GET['q']) : '';
 $promotionFilter = isset($_GET['promotion']) && is_string($_GET['promotion']) ? trim($_GET['promotion']) : '';
@@ -54,7 +57,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!isset($_POST['email']) || !is_string($_POST['email'])) {
                 throw new InvalidArgumentException('invalid_admin_email');
             }
+            $oldEmail = $users->getUserDetails($userId)['email'] ?? null;
             $users->updateEmail($userId, $_POST['email']);
+            $newEmail = $users->getUserDetails($userId)['email'] ?? null;
+            if ($newEmail !== $oldEmail) {
+                $logs->logChange(LogRepository::ACTION_ACCOUNT_EMAIL_CHANGED, $adminId, ['account' => $oldEmail . ' (' . $userId . ')', 'new email' => $newEmail]);
+            }
             $result = 'admin_updated';
         } elseif ($action === 'add_membership' || $action === 'remove_membership') {
             $promotionId = $_POST['promotion_id'] ?? '';
@@ -69,9 +77,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $result = 'admin_member_removed';
             }
         } elseif ($action === 'delete') {
-            if (!$users->deleteUserForAdmin($userId, (string) $_SESSION['user_id'])) {
+            $deletedEmail = $users->getUserDetails($userId)['email'] ?? null;
+            if (!$users->deleteUserForAdmin($userId, $adminId)) {
                 throw new InvalidArgumentException('admin_record_missing');
             }
+            $logs->logChange(LogRepository::ACTION_ACCOUNT_DELETED, $adminId, ['account' => $deletedEmail . ' (' . $userId . ')']);
             $result = 'admin_user_deleted';
         } elseif ($action === 'reset') {
             $token = bin2hex(random_bytes(32));
@@ -81,7 +91,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $link = rtrim(APP_BASE_URL, '/') . '/reset_password.php?token=' . urlencode($token);
             $template = passwordResetEmailTemplate($link);
-            if (!(new Mailer())->sendMail(html_entity_decode($accountEmail, ENT_QUOTES, 'UTF-8'), $template['subject'], $template['body'])) {
+            $sent = (bool) (new Mailer())->sendMail(html_entity_decode($accountEmail, ENT_QUOTES, 'UTF-8'), $template['subject'], $template['body']);
+            $logs->logChange(LogRepository::ACTION_PASSWORD_RESET_SENT, $adminId, ['account' => $accountEmail . ' (' . $userId . ')'], $sent);
+            if (!$sent) {
                 throw new RuntimeException('admin_mail_failed');
             }
             $result = 'admin_reset_sent';

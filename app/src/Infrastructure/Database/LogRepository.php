@@ -16,6 +16,20 @@ final class LogRepository extends DatabaseRepository
     public const ACTION_JOIN_REQUEST_SENT = 'join_request_sent';
     public const ACTION_JOIN_REQUEST_CANCELLED = 'join_request_cancelled';
     public const ACTION_JOIN_REQUEST_DECLINED = 'join_request_declined';
+    public const ACTION_ACCOUNT_EMAIL_CHANGED = 'account_email_changed';
+    public const ACTION_ACCOUNT_DELETED = 'account_deleted';
+    public const ACTION_PASSWORD_CHANGED = 'password_changed';
+    public const ACTION_PASSWORD_RESET_SENT = 'password_reset_sent';
+    public const ACTION_SESSIONS_REVOKED = 'sessions_revoked';
+    public const ACTION_PROMOTION_APPROVED = 'promotion_approved';
+    public const ACTION_PROMOTION_REJECTED = 'promotion_rejected';
+    public const ACTION_PROMOTION_RENAMED = 'promotion_renamed';
+    public const ACTION_PROMOTION_DELETED = 'promotion_deleted';
+    public const ACTION_UNIVERSITY_CREATED = 'university_created';
+    public const ACTION_UNIVERSITY_UPDATED = 'university_updated';
+    public const ACTION_UNIVERSITY_DELETED = 'university_deleted';
+    public const ACTION_ANNOUNCEMENT_CHANGED = 'announcement_changed';
+    public const ACTION_INVITATION_SENT = 'invitation_sent';
 
     public const STATUS_SUCCESS = 'success';
     public const STATUS_FAILURE = 'failure';
@@ -177,9 +191,19 @@ final class LogRepository extends DatabaseRepository
             'promotion: ' . $name . ' (' . $promotionId . ') · visibility: ' . $visibility . ' · join: ' . $joinPolicy);
     }
 
-    public function logInvitationSent(bool $success, ?string $userId, ?string $userEmail): void
+    /**
+     * Records what $actorId did and to what, as "label: value · label: value". The values are kept as they
+     * were (names, addresses), so the entry stays readable after a rename or a deletion.
+     *
+     * @param array<string, ?string> $details values as stored, by label
+     */
+    public function logChange(string $action, ?string $actorId, array $details, bool $success = true): void
     {
-        $this->log('invitation_sent', $success, $userId, $userEmail);
+        $parts = [];
+        foreach ($details as $label => $value) {
+            $parts[] = $label . ': ' . html_entity_decode((string) $value, ENT_QUOTES, 'UTF-8');
+        }
+        $this->log($action, $success, $actorId, null, implode(' · ', $parts));
     }
 }
 

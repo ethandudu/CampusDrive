@@ -1067,6 +1067,83 @@ final class AdminPagesTest extends TestCase
         $this->assertSame(0, (int) $this->db->query("SELECT COUNT(*) FROM promotions WHERE id = '{$this->promotionId}'")->fetchColumn());
     }
 
+    /** Who did what, readable after the deletion of the account or the promotion concerned. */
+    public function testSensitiveActionsAreLogged(): void
+    {
+        [$adminId, $adminEmail] = $this->createUser('admin');
+        [$leadId, $leadEmail] = $this->createUser('student');
+        [$targetId, $targetEmail] = $this->createUser('student');
+        $universityId = TestUniversity::forDomain($this->db);
+        $tag = bin2hex(random_bytes(4));
+        $add = $this->db->prepare("INSERT INTO promotions (id, name, status, university_id, created_by) VALUES (?, ?, 'pending', ?, ?)");
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $add->execute([$this->promotionId, 'Droit &amp; Eco', $universityId, $leadId]);
+        $this->otherPromotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $add->execute([$this->otherPromotionId, 'Refused', $universityId, $leadId]);
+        $lastLogId = (int) $this->db->query('SELECT COALESCE(MAX(id), 0) FROM logs')->fetchColumn();
+
+        $post = function (string $page, array $fields): void {
+            [, $body] = $this->request($page);
+            $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $body, $match), $page);
+            $this->request($page, ['csrf_token' => $match[1]] + $fields);
+        };
+        $promotionPage = 'admin_promotion.php?id=' . $this->promotionId;
+        $settings = $this->db->query("SELECT setting_key, value FROM settings WHERE setting_key LIKE 'announcement%'")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $shown = $settings['announcement_enabled'] === 'true';
+
+        $this->login($adminEmail);
+        $post('admin.php', ['approve_promo_id' => $this->promotionId]);
+        $post('admin.php', ['reject_promo_id' => $this->otherPromotionId, 'reject_message' => '']);
+        $post('admin_users.php', ['action' => 'email', 'user_id' => $targetId, 'email' => 'new_' . $targetEmail]);
+        $post('admin_users.php', ['action' => 'email', 'user_id' => $targetId, 'email' => 'new_' . $targetEmail]); // no change: no entry
+        $post('admin_users.php', ['action' => 'reset', 'user_id' => $targetId]);
+        $post('admin_users.php', ['action' => 'delete', 'user_id' => $targetId]);
+        $post('admin_users.php', ['action' => 'delete', 'user_id' => $adminId]); // refused: no entry
+        $post('admin_settings.php', ['announcement_text' => html_entity_decode($settings['announcement_text'], ENT_QUOTES, 'UTF-8'), 'announcement_enabled' => $shown ? '1' : '0']);
+        $post('admin_universities.php', ['action' => 'create', 'name' => "Log {$tag}", 'domains' => "a.log-{$tag}.fr"]);
+        $created = (string) $this->db->query("SELECT id FROM universities WHERE name = 'Log {$tag}'")->fetchColumn();
+        $post('admin_universities.php', ['action' => 'update', 'university_id' => $created, 'name' => "Log {$tag}", 'domains' => "b.log-{$tag}.fr"]);
+        $post('admin_universities.php', ['action' => 'delete', 'university_id' => $created]);
+
+        $this->cookie = '';
+        $this->login($leadEmail);
+        $post('ambassador.php?promotion=' . $this->promotionId, ['promotion_id' => $this->promotionId, 'invite_email' => "invited_{$tag}@example.com"]);
+        $post('settings.php', ['action' => 'revoke_other_sessions', 'current_password' => 'Password123!']);
+        $post('settings.php', ['action' => 'change_password', 'current_password' => 'Password123!', 'new_password' => 'Another-Pass-456!', 'confirm_password' => 'Another-Pass-456!']);
+
+        $this->cookie = '';
+        $this->login($adminEmail);
+        $post($promotionPage, ['promotion_id' => $this->promotionId, 'action' => 'rename', 'name' => 'Droit']);
+        $post($promotionPage, ['promotion_id' => $this->promotionId, 'action' => 'delete']);
+
+        // The author deletes their own account: the entry keeps the address.
+        [$leaverId, $leaverEmail] = $this->createUser('student');
+        $this->cookie = '';
+        $this->login($leaverEmail);
+        $post('settings.php', ['action' => 'delete_account', 'current_password' => 'Password123!']);
+
+        $stmt = $this->db->prepare("SELECT action, user_id, COALESCE(details, user_email) FROM logs WHERE id > ? AND action <> 'login' AND (user_id IN (?, ?) OR user_email = ?) ORDER BY id");
+        $stmt->execute([$lastLogId, $adminId, $leadId, $leaverEmail]);
+        $promotion = ' (' . $this->promotionId . ')';
+        $this->assertSame([
+            ['promotion_approved', $adminId, 'promotion: Droit & Eco' . $promotion],
+            ['promotion_rejected', $adminId, 'promotion: Refused (' . $this->otherPromotionId . ')'],
+            ['account_email_changed', $adminId, "account: {$targetEmail} ({$targetId}) · new email: new_{$targetEmail}"],
+            ['password_reset_sent', $adminId, "account: new_{$targetEmail} ({$targetId})"],
+            ['account_deleted', $adminId, "account: new_{$targetEmail} ({$targetId})"],
+            ['announcement_changed', $adminId, 'shown: ' . ($shown ? 'yes' : 'no')],
+            ['university_created', $adminId, "university: Log {$tag} [a.log-{$tag}.fr]"],
+            ['university_updated', $adminId, "university: Log {$tag} [a.log-{$tag}.fr] · now: Log {$tag} [b.log-{$tag}.fr]"],
+            ['university_deleted', $adminId, "university: Log {$tag} [b.log-{$tag}.fr]"],
+            ['invitation_sent', $leadId, 'promotion: Droit & Eco' . $promotion . " · email: invited_{$tag}@example.com"],
+            ['sessions_revoked', $leadId, null],
+            ['password_changed', $leadId, null],
+            ['promotion_renamed', $adminId, 'promotion: Droit & Eco' . $promotion . ' · new name: Droit'],
+            ['promotion_deleted', $adminId, 'promotion: Droit' . $promotion . ' · members: 1'],
+            ['account_deleted', null, $leaverEmail],
+        ], $stmt->fetchAll(PDO::FETCH_NUM));
+    }
+
     public function testDashboardShowsCountsAndWhoRequestedEachPromotion(): void
     {
         [, $adminEmail] = $this->createUser('admin');

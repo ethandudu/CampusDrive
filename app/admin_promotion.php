@@ -66,6 +66,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $result = 'admin_member_removed';
         } elseif ($action === 'rename') {
             $promotions->renameForAdmin($promotionId, is_string($_POST['name'] ?? null) ? $_POST['name'] : '');
+            $newName = (string) $promotions->getPromotionDetails($promotionId)['name'];
+            if ($newName !== (string) $promotion['name']) {
+                (new LogRepository())->logChange(LogRepository::ACTION_PROMOTION_RENAMED, (string) $_SESSION['user_id'],
+                    ['promotion' => $promotion['name'] . ' (' . $promotionId . ')', 'new name' => $newName]);
+            }
             $result = 'admin_updated';
         } elseif ($action === 'privacy') {
             $promotions->updatePrivacy($promotionId, is_string($_POST['description'] ?? null) ? $_POST['description'] : '',
@@ -75,6 +80,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $result = 'privacy_updated';
         } elseif ($action === 'delete') {
             $promotions->deleteForAdmin($promotionId);
+            (new LogRepository())->logChange(LogRepository::ACTION_PROMOTION_DELETED, (string) $_SESSION['user_id'],
+                ['promotion' => $promotion['name'] . ' (' . $promotionId . ')', 'members' => (string) $promotion['member_count']]);
             header('Location: admin_promotions.php?success=admin_promotion_deleted');
             exit;
         } else {

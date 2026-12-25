@@ -1,4 +1,5 @@
 <?php
+use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\UniversityRepository;
 
 require_once 'utils/db.php';
@@ -31,15 +32,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $submitted['action'];
     $universityId = $submitted['university_id'];
     $move = ($_POST['move_domains'] ?? '') === '1';
+    $logs = new LogRepository();
+    $adminId = (string) $_SESSION['user_id'];
+    $describe = static fn(?array $university): string => ($university['name'] ?? '') . ' [' . implode(', ', $university['domains'] ?? []) . ']';
     try {
         if ($action === 'create') {
-            $universities->createUniversity($submitted['name'], $submitted['domains']);
+            $universityId = $universities->createUniversity($submitted['name'], $submitted['domains']);
+            $logs->logChange(LogRepository::ACTION_UNIVERSITY_CREATED, $adminId, ['university' => $describe($universities->getUniversity($universityId))]);
             $result = 'admin_university_created';
         } elseif ($action === 'update') {
+            $before = $describe($universities->getUniversity($universityId));
             $universities->updateUniversity($universityId, $submitted['name'], $submitted['domains'], $move);
+            $after = $describe($universities->getUniversity($universityId));
+            if ($after !== $before) {
+                $logs->logChange(LogRepository::ACTION_UNIVERSITY_UPDATED, $adminId, ['university' => $before, 'now' => $after]);
+            }
             $result = 'admin_updated';
         } elseif ($action === 'delete') {
+            $before = $describe($universities->getUniversity($universityId));
             $universities->deleteUniversity($universityId);
+            $logs->logChange(LogRepository::ACTION_UNIVERSITY_DELETED, $adminId, ['university' => $before]);
             $result = 'admin_university_deleted';
         } else {
             throw new InvalidArgumentException('generic_error');
