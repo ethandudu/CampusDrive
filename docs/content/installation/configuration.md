@@ -18,7 +18,7 @@ Entourez de guillemets simples une valeur qui contient une espace, `#` ou `$`.
 | `S3_ADMIN_ACCESS_KEY`, `S3_ADMIN_SECRET_KEY` | Identité qui crée les buckets au démarrage |
 
 !!! danger "Conservez une copie de `MFA_KEY`"
-    Gardez-la séparée des sauvegardes de la base. Si elle est perdue ou modifiée, les applications d'authentification ne fonctionnent plus et leurs propriétaires doivent se connecter avec un code de secours.
+    Gardez-la séparée des sauvegardes de la base. Si elle est perdue ou modifiée, les applications d'authentification ne fonctionnent plus et leurs propriétaires doivent se connecter avec un code de secours : voyez [Changer un secret](secrets.md#mfa_key).
 
 Les clés S3 ne doivent contenir que des lettres et des chiffres, et les trois identités doivent avoir des valeurs différentes.
 
@@ -55,7 +55,7 @@ La commande doit afficher `bool(true)`. Sinon, elle affiche aussi l'erreur du se
 |---|---|---|
 | `HTTP_BIND` | `127.0.0.1` | Adresse d'écoute des ports publiés. Si le proxy est sur une autre machine, mettez l'IP privée du serveur et filtrez l'accès |
 | `SESSION_COOKIE_SECURE` | selon la requête | `true` en production |
-| `TRUSTED_PROXIES` | aucun | IP ou plages CIDR des proxys, séparées par des virgules |
+| `TRUSTED_PROXIES` | aucun | IP ou plages CIDR des proxys, séparées par des virgules. Voyez [Reverse proxy et Cloudflare](proxy.md) |
 | `BEHIND_CLOUDFLARE` | non | `true` si le site passe par Cloudflare |
 | `COMPOSER_NO_DEV` | `0` | `1` en production : pas d'outils de développement |
 
@@ -79,6 +79,17 @@ La commande doit afficher `bool(true)`. Sinon, elle affiche aussi l'erreur du se
 `PROMOTION_STORAGE_LIMIT_MB` fixe l'espace de chaque promotion, en mégaoctets : `1024` pour 1 Go. C'est un nombre entier supérieur à 0 ; avec toute autre valeur, le conteneur démarre mais les pages du site échouent, et les journaux de `php` indiquent la variable en cause. Les fichiers validés et en attente comptent. Ceux qui sont encore sur le disque ne comptent qu'après leur migration vers S3.
 
 Si vous fixez une limite inférieure à l'espace déjà utilisé, rien n'est supprimé, mais les nouveaux envois sont refusés.
+
+### Utiliser un autre service S3
+
+Renseignez `S3_ENDPOINT`, `S3_REGION` et `S3_USE_PATH_STYLE`, puis créez vous-même les deux buckets et deux identités, avec ces droits :
+
+| Identité | Quarantaine | Fichiers |
+|---|---|---|
+| Site (`S3_ACCESS_KEY`) | écriture | lecture |
+| Worker (`S3_WORKER_ACCESS_KEY`) | lecture, écriture, suppression, liste | lecture, écriture, suppression, liste |
+
+Aucun des deux buckets ne doit être public. Les conteneurs `seaweed-*` démarrent quand même, et les clés `S3_ADMIN_*` restent obligatoires. Cette configuration n'est pas couverte par les tests du projet : essayez l'envoi, la lecture et la suppression d'un fichier avant de l'utiliser.
 
 ## Antivirus
 

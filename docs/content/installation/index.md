@@ -58,7 +58,7 @@ CampusDrive s'installe avec Docker Compose.
     }
     ```
 
-    Indiquez l'adresse de ce proxy, **telle que le conteneur la voit**, dans `TRUSTED_PROXIES`. Sans cela, les journaux et les limites d'essais utilisent l'adresse du proxy pour tous les visiteurs.
+    Indiquez l'adresse de ce proxy, **telle que le conteneur la voit**, dans `TRUSTED_PROXIES`. Sans cela, les journaux et les limites d'essais utilisent l'adresse du proxy pour tous les visiteurs. [Reverse proxy et Cloudflare](proxy.md) explique comment la trouver.
 
 ## Premier administrateur
 
@@ -75,6 +75,9 @@ Connectez-vous, configurez la double authentification, puis [ajoutez une univers
 - [ ] Le site répond en HTTPS et `SESSION_COOKIE_SECURE=true`.
 - [ ] `COMPOSER_NO_DEV=1`.
 - [ ] Seul le reverse proxy peut atteindre le port 8080.
+- [ ] Les journaux du site affichent la vraie adresse IP des visiteurs.
+- [ ] La [rotation des journaux de Docker](exploitation.md#journaux-des-conteneurs) est réglée.
+- [ ] Un second administrateur existe.
 - [ ] `docker compose ps` indique que `clamav` est `healthy`.
 - [ ] Un [e-mail de test](configuration.md#e-mails) arrive bien.
 - [ ] `app/privacy.php` et `app/cgu.php` existent.

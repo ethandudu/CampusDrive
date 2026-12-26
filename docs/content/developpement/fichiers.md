@@ -43,9 +43,11 @@ Deux colonnes distinctes décrivent un fichier :
 
 Le site ne peut donc pas publier un fichier sans passer par le worker.
 
+Un objet s'appelle `<id de la promotion>/file_<32 caractères hexadécimaux>.<extension>`. Le nom choisi par l'auteur n'est que dans la base.
+
 ## La file de tâches
 
-La file est la table `jobs`. Le worker réserve une tâche à la fois.
+La file est la table `jobs`. Un worker traite une tâche à la fois, en commençant par les liens de réinitialisation. Plusieurs workers peuvent tourner ensemble sans prendre la même tâche.
 
 | Tâche | Rôle |
 |---|---|
@@ -54,7 +56,7 @@ La file est la table `jobs`. Le worker réserve une tâche à la fois.
 | `password_reset` | Envoie un lien de réinitialisation ; l'adresse est effacée ensuite |
 | `cleanup` | Supprime les [données périmées](../administration/donnees.md) |
 
-En cas d'erreur temporaire, la tâche est reprise après 30 secondes, puis après un délai doublé à chaque essai, plafonné à 1 heure. Une analyse abandonne après 30 essais, soit environ 24 heures. Une tâche interrompue par un plantage est remise en file après 10 minutes.
+En cas d'erreur temporaire, la tâche est reprise après 30 secondes, puis après un délai doublé à chaque essai, plafonné à 1 heure. Une analyse abandonne après 30 essais, soit environ 24 heures, et un lien de réinitialisation après 6. Une tâche interrompue par un plantage est remise en file après 10 minutes.
 
 Le worker s'arrête après 500 tâches ou 1 heure, et Docker le relance. **Il ne recharge pas le code tout seul** : après une modification, lancez `docker compose restart worker`.
 

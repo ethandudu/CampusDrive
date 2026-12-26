@@ -1,7 +1,13 @@
 # Mise à jour
 
 !!! danger "De la version 2 à la version 3"
-    Les étapes ci-dessous ne suffisent pas : de nouvelles variables sont obligatoires, l'ancien dossier `app/dCaptcha` serait écrasé, les invitations déjà envoyées expirent et les universités doivent être saisies à la réouverture. Répétez d'abord la mise à jour sur une copie. Seule une sauvegarde permet de revenir à la version 2.
+    Cette procédure ne suffit pas. Suivez [Passer de la version 2 à la 3](version-3.md).
+
+Pour connaître la version de votre base :
+
+```bash
+docker compose exec mariadb sh -c 'mariadb -u root -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE" -e "SELECT value FROM settings WHERE setting_key = \"db_version\""'
+```
 
 1. Faites une [sauvegarde](sauvegarde.md).
 
@@ -12,7 +18,7 @@
     docker compose stop worker
     ```
 
-3. Récupérez la nouvelle version et comparez `.env.example` avec votre `.env`, au cas où des variables ont été ajoutées :
+3. Récupérez la nouvelle version, puis comparez `.env.example` avec votre `.env`. S'il manque une variable obligatoire, toutes les commandes `docker compose` échouent :
 
     ```bash
     git pull
@@ -42,6 +48,8 @@
     rm app/.maintenance
     ```
 
+Quand le conteneur `php` est recréé, les sessions sont perdues et chacun doit se reconnecter, sauf les appareils où **Rester connecté** a été coché.
+
 ## Migrer les anciens fichiers vers S3
 
 À faire une fois, si l'instance stockait ses fichiers sur le disque. La commande utilise les clés du worker, car celles du site ne peuvent pas écrire dans le bucket des fichiers :
@@ -52,7 +60,7 @@ docker compose exec -e S3_ACCESS_KEY="$S3_WORKER_ACCESS_KEY" -e S3_SECRET_KEY="$
     php php scripts/migrate-to-s3.php --dry-run
 ```
 
-Relancez ensuite sans `--dry-run`. L'option `--fix-names` corrige les anciens noms refusés par S3, sans changer le nom affiché.
+Relancez ensuite sans `--dry-run`. La migration est complète quand la commande affiche `Still on local storage: 0`. L'option `--fix-names` corrige les anciens noms refusés par S3, sans changer le nom affiché. Elle renomme aussi les fichiers sur le disque : sauvegardez `uploads_data` avant.
 
 Le script peut être relancé sans risque. Il ne supprime pas les fichiers du disque : gardez-les tant que vous n'avez pas vérifié la migration.
 

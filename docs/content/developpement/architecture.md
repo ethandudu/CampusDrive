@@ -34,6 +34,9 @@ Les réseaux Docker limitent qui parle à qui. `php` n'a pas accès à l'antivir
 | `app/src/Infrastructure/Session/` | Durée des sessions |
 | `app/src/Infrastructure/Storage/` | Stockage S3 et dépôt des fichiers |
 | `app/scripts/` | Commandes, à lancer dans le conteneur |
+| `app/assets/` | Styles, scripts, images et police. `assets/vendor/` est rempli par Composer |
+| `app/dCaptcha/` | Images à recopier contre les robots |
+| `app/tests/` | Tests PHPUnit |
 | `init.sql` | Schéma d'une nouvelle base |
 | `app/utils/migrate.sql` | Mise à jour d'une base existante |
 
@@ -47,26 +50,18 @@ Les réseaux Docker limitent qui parle à qui. `php` n'a pas accès à l'antivir
 
 **Un refus ne révèle pas ce qui existe.** Un non-membre reçoit la même réponse pour un fichier inexistant et pour un fichier interdit.
 
-**Les textes existent en français et en anglais**, dans `utils/i18n.php`.
+**Les textes existent en français et en anglais** : voyez [Textes et e-mails](textes.md).
+
+**Rien ne vient d'un autre site.** La règle CSP de `app/.htaccess` bloque les scripts, styles et images externes.
 
 ## Rôles
 
 Le rôle global (`users.role`) vaut `student` ou `admin`. Le rôle d'ambassadeur est propre à chaque promotion et se trouve dans `promotion_members.role`.
 
-## Base de données
-
-| Tables | Contenu |
-|---|---|
-| `users`, `user_totp`, `passkeys`, `recovery_codes` | Comptes et double authentification |
-| `remember_tokens`, `login_codes`, `password_reset_tokens`, `rate_limits` | Connexion |
-| `universities`, `promotions`, `promotion_members`, `join_requests`, `invitations` | Promotions |
-| `folders`, `files`, `jobs` | Fichiers et tâches |
-| `logs`, `settings` | Journaux et réglages, dont `db_version` |
-
-Une évolution du schéma se fait **à la fois** dans `init.sql` et dans `migrate.sql`.
-
-`migrate.sql` compare `db_version` et saute les versions déjà appliquées. Une ligne ajoutée à une version existante n'est donc pas exécutée sur une base qui a déjà cette version : augmentez le numéro si la version est déjà déployée.
+Les tables et les règles de migration sont décrites dans [Base de données](base-de-donnees.md).
 
 ## Ajouter une page
 
 Reprenez `utils/app_header.php` ou `utils/admin_header.php` pour le menu, chargez le JavaScript de Bootstrap dont il dépend, et appelez `displayStylesheet()` en dernier dans le `<head>` pour le mode dyslexique.
+
+Une page ouverte aux comptes qui doivent encore configurer leur double authentification doit figurer dans `PAGES_WITHOUT_MFA`, dans `utils/session.php`. N'y ajoutez rien d'autre que des pages publiques.

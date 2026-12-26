@@ -6,10 +6,10 @@ CampusDrive permet aux étudiants d'une même promotion de partager leurs docume
 
 | Vous êtes… | Lisez |
 |---|---|
-| Étudiant | [Compte et connexion](utilisateurs/compte.md), puis [Rejoindre une promotion](utilisateurs/promotions.md) |
+| Étudiant | [Compte et connexion](utilisateurs/compte.md), puis [Rejoindre une promotion](utilisateurs/promotions.md). Un problème ? [Questions fréquentes](utilisateurs/questions.md) |
 | Ambassadeur | [Guide de l'ambassadeur](utilisateurs/ambassadeur.md) |
 | Administrateur du site | [Guide de l'administrateur](administration/index.md) |
-| Hébergeur d'une instance | [Installation](installation/index.md) |
+| Hébergeur d'une instance | [Installation](installation/index.md), puis [Exploitation](installation/exploitation.md) |
 | Développeur | [Architecture](developpement/architecture.md) et [Tests et contribution](developpement/contribuer.md) |
 
 ## Les rôles

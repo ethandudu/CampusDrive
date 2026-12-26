@@ -6,7 +6,10 @@ Cet espace demande une application d'authentification ou une passkey : voyez [Co
 
 ## Valider les fichiers
 
-Les fichiers apparaissent dans **Fichiers en attente de validation** une fois jugés sains par l'antivirus. Ouvrez l'aperçu, puis choisissez **Valider** ou **Refuser**. L'auteur est prévenu par e-mail.
+Les fichiers apparaissent dans **Fichiers en attente de validation** une fois jugés sains par l'antivirus. Ouvrez l'aperçu, puis choisissez **Valider** ou **Refuser**. L'auteur est prévenu par e-mail, sans motif : écrivez-lui si une explication est utile.
+
+!!! warning "Aucun e-mail ne signale un nouveau fichier"
+    Consultez régulièrement l'espace ambassadeur. Avec 10 fichiers en attente, un étudiant ne peut plus rien envoyer dans la promotion.
 
 !!! danger "Un refus supprime le fichier"
     Il n'y a pas de corbeille.
@@ -18,12 +21,14 @@ Vérifiez en particulier :
 
 L'antivirus réduit le risque mais ne garantit rien : refusez un fichier qui vous paraît suspect.
 
+Vos propres envois suivent le même parcours. Vous pouvez les valider vous-même.
+
 ## Ranger les documents
 
-Vous pouvez créer des dossiers et sous-dossiers, renommer un fichier validé et supprimer un fichier.
+Vous pouvez créer des dossiers et sous-dossiers, renommer un fichier validé et supprimer un fichier. Il n'est pas possible de déplacer un fichier ni de renommer un dossier : préparez l'arborescence avant d'inviter la promotion.
 
 !!! danger "Supprimer un dossier supprime tout son contenu"
-    Les sous-dossiers et tous leurs fichiers sont supprimés avec lui.
+    Les sous-dossiers et tous leurs fichiers sont supprimés avec lui, y compris ceux qui attendent une validation. Les auteurs ne sont pas prévenus.
 
 ## Surveiller l'espace utilisé
 
@@ -43,13 +48,18 @@ Saisissez l'adresse universitaire de la personne. Elle doit appartenir à la mê
 | Adhésion | Sur invitation, sur demande, ou libre |
 | Description | 500 caractères au plus, affichée dans la liste des promotions |
 
-Une promotion masquée est toujours sur invitation.
+Une promotion masquée est toujours sur invitation. Une promotion nouvellement ouverte est masquée.
+
+Les étudiants de l'université qui n'en sont pas membres voient le nom d'une promotion visible, sa description et son nombre de membres, jamais ses fichiers : voyez [Qui voit quoi](confidentialite.md).
 
 En mode « sur demande », acceptez ou refusez les demandes dans l'espace ambassadeur. Un e-mail vous prévient, au plus une fois par heure et par promotion : consultez aussi la pastille du menu. Vous pouvez joindre un message au refus.
 
 ## Gérer les membres
 
-Vous pouvez retirer un membre, ou le nommer ambassadeur si son compte est activé. Les fichiers d'un membre retiré restent dans la promotion.
+Vous pouvez retirer un membre, ou le nommer ambassadeur si son compte est activé. La personne est prévenue par e-mail. Les fichiers d'un membre retiré restent dans la promotion.
+
+!!! warning "Retirer un membre ne l'empêche pas de revenir"
+    Si l'adhésion est libre, il peut rejoindre la promotion aussitôt. Passez-la d'abord sur demande ou sur invitation.
 
 Vous ne pouvez pas agir sur un autre ambassadeur : lui seul ou un administrateur peut retirer son rôle. Nommez au moins deux ambassadeurs pour que la promotion ne dépende pas d'une seule personne.
 
