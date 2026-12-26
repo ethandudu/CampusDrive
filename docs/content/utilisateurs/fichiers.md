@@ -2,7 +2,9 @@
 
 ## Envoyer un fichier
 
-Dans votre espace, choisissez le fichier, son nom et son dossier, puis **Envoyer pour validation**.
+1. Dans votre espace, ouvrez le dossier où ranger le fichier : il sera envoyé dans le **dossier ouvert**.
+2. Cliquez sur **Partager un document**.
+3. Choisissez le fichier et son nom, puis **Envoyer pour validation**.
 
 | Limite | Valeur |
 |---|---|
@@ -29,10 +31,10 @@ La section **Mes envois en attente** affiche l'état de chaque fichier :
 | Refusé (sécurité) | L'antivirus a refusé le fichier, qui est supprimé |
 | Analyse impossible | L'analyse a échoué malgré plusieurs essais : renvoyez le fichier |
 
-Vous pouvez annuler un envoi tant qu'il n'a pas été traité. Son volume compte quand même dans la limite des 24 heures.
+Vous pouvez annuler un envoi tant qu'un ambassadeur ne l'a pas validé, même après l'analyse. Son volume compte quand même dans la limite des 24 heures.
 
 Un e-mail vous prévient quand le fichier est validé, refusé par un ambassadeur ou refusé par l'antivirus.
 
 ## Consulter les fichiers
 
-Parcourez les dossiers ou utilisez la recherche. Seuls les membres de la promotion et les administrateurs ont accès à ses fichiers : le lien d'un fichier ne fonctionne pas pour les autres.
+Parcourez les dossiers ou utilisez la recherche. Seuls les membres de la promotion et les administrateurs ont accès à ses fichiers : le lien d'un fichier ne fonctionne pas pour les autres. Avant sa validation, un fichier n'est visible que par son auteur, les ambassadeurs et les administrateurs.

@@ -45,7 +45,7 @@ Saisissez l'adresse universitaire de la personne. Elle doit appartenir à la mê
 
 Une promotion masquée est toujours sur invitation.
 
-En mode « sur demande », acceptez ou refusez les demandes dans l'espace ambassadeur. Vous pouvez joindre un message au refus.
+En mode « sur demande », acceptez ou refusez les demandes dans l'espace ambassadeur. Un e-mail vous prévient, au plus une fois par heure et par promotion : consultez aussi la pastille du menu. Vous pouvez joindre un message au refus.
 
 ## Gérer les membres
 

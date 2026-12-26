@@ -1,5 +1,8 @@
 # Mise à jour
 
+!!! danger "De la version 2 à la version 3"
+    Les étapes ci-dessous ne suffisent pas : de nouvelles variables sont obligatoires, l'ancien dossier `app/dCaptcha` serait écrasé, les invitations déjà envoyées expirent et les universités doivent être saisies à la réouverture. Répétez d'abord la mise à jour sur une copie. Seule une sauvegarde permet de revenir à la version 2.
+
 1. Faites une [sauvegarde](sauvegarde.md).
 
 2. Passez le site en maintenance. Les visiteurs voient une page d'attente :
@@ -56,4 +59,4 @@ Le script peut être relancé sans risque. Il ne supprime pas les fichiers du di
 ## Versions épinglées
 
 - **MariaDB** : un changement de série convertit les données sans retour possible. Sauvegardez avant.
-- **SeaweedFS** : Dependabot ne suit pas cette version, à mettre à jour à la main.
+- **SeaweedFS** : Dependabot ne suit pas cette version. Changez-la dans `docker-compose.yaml`, ou avec `SEAWEEDFS_TAG` dans `.env`.

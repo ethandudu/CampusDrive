@@ -20,7 +20,9 @@ Après le mot de passe, CampusDrive demande une seconde preuve :
 
 Une passkey permet aussi de se connecter directement, sans mot de passe.
 
-Une session se ferme après 6 heures sans activité, et au plus tard 12 heures après la connexion. L'option **Rester connecté pendant 30 jours** évite de se reconnecter ; ne l'utilisez pas sur un ordinateur partagé.
+Une session se ferme après 6 heures sans activité, et au plus tard 12 heures après la connexion. L'option **Rester connecté pendant 30 jours** évite de se reconnecter ; ne l'utilisez pas sur un ordinateur partagé. Elle est sans effet pour les administrateurs.
+
+Après 10 mots de passe faux en 15 minutes, un code à recopier est demandé. Après 50, le compte est bloqué jusqu'à la fin de cette période ou jusqu'à la réinitialisation du mot de passe.
 
 ## Application, passkey et codes de secours
 
@@ -46,7 +48,7 @@ Dans **Paramètres**, vous pouvez fermer toutes vos autres sessions en confirman
 
 ## Supprimer son compte
 
-La suppression se fait dans **Paramètres**, avec votre mot de passe. Elle est définitive. Vos fichiers validés restent dans la promotion, sans auteur.
+La suppression se fait dans **Paramètres**, avec votre mot de passe. Elle est définitive. Vos fichiers restent dans la promotion, sans auteur, et votre adresse e-mail reste dans les journaux du site, 12 mois au plus.
 
 Le dernier ambassadeur d'une promotion active doit d'abord nommer un autre ambassadeur.
 

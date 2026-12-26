@@ -2,7 +2,7 @@
 
 La page **Mes promotions** liste vos promotions et celles, visibles, de votre université. Elle s'ouvre depuis le **Menu**, en haut de chaque page.
 
-Vous pouvez appartenir à plusieurs promotions. Le bouton **Changer de promotion** permet alors de passer de l'une à l'autre.
+Vous pouvez appartenir à plusieurs promotions. Depuis une promotion, le bouton **Changer de promotion** permet alors de passer de l'une à l'autre.
 
 ## Les trois modes d'adhésion
 
@@ -14,6 +14,7 @@ Vous pouvez appartenir à plusieurs promotions. Le bouton **Changer de promotion
 
 - Une promotion **masquée** n'apparaît pas dans la liste et n'est accessible que sur invitation.
 - Une invitation est valable 7 jours et ne fonctionne que pour l'adresse invitée.
+- Vous pouvez annuler une demande tant qu'elle est en attente.
 - Après un refus, une nouvelle demande est possible au bout de 7 jours.
 
 ## Demander l'ouverture d'une promotion

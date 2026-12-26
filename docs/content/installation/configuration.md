@@ -10,7 +10,8 @@ Entourez de guillemets simples une valeur qui contient une espace, `#` ou `$`.
 |---|---|
 | `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` | Base MariaDB. Pris en compte **uniquement à la création** du volume : les changer ensuite ne change pas la base |
 | `MAIL_HOST`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | Envoi des [e-mails](#e-mails) |
-| `APP_BASE_URL` | Adresse publique, utilisée dans les liens des e-mails. Par défaut `https://campusdrive.fr` : **à changer sur toute autre instance** |
+| `APP_BASE_URL` | Adresse publique, utilisée dans les liens des e-mails. Par défaut `https://campusdrive.fr` : **à changer sur toute autre instance**. Les passkeys sont liées à ce domaine : en changer ensuite les rend inutilisables |
+| `MYSQL_HOST` | Serveur MariaDB. Facultatif : `mariadb` par défaut, le conteneur fourni |
 | `MFA_KEY` | Chiffre les secrets des applications d'authentification |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Identité du site |
 | `S3_WORKER_ACCESS_KEY`, `S3_WORKER_SECRET_KEY` | Identité du worker |
@@ -75,7 +76,7 @@ La commande doit afficher `bool(true)`. Sinon, elle affiche aussi l'erreur du se
 | `UPLOAD_DIR` | `/var/www/uploads`, pour les anciens fichiers pas encore migrés vers S3 |
 | `PROMOTION_STORAGE_LIMIT_MB` | aucune limite |
 
-`PROMOTION_STORAGE_LIMIT_MB` fixe l'espace de chaque promotion, en mégaoctets : `1024` pour 1 Go. C'est un nombre entier supérieur à 0 ; toute autre valeur empêche le site de démarrer. Les fichiers validés et en attente comptent. Ceux qui sont encore sur le disque ne comptent qu'après leur migration vers S3.
+`PROMOTION_STORAGE_LIMIT_MB` fixe l'espace de chaque promotion, en mégaoctets : `1024` pour 1 Go. C'est un nombre entier supérieur à 0 ; avec toute autre valeur, le conteneur démarre mais les pages du site échouent, et les journaux de `php` indiquent la variable en cause. Les fichiers validés et en attente comptent. Ceux qui sont encore sur le disque ne comptent qu'après leur migration vers S3.
 
 Si vous fixez une limite inférieure à l'espace déjà utilisé, rien n'est supprimé, mais les nouveaux envois sont refusés.
 
