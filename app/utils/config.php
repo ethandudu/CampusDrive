@@ -30,6 +30,21 @@ define('DB_PASSWORD', $campusDriveEnv('MYSQL_PASSWORD'));
 
 // Mail configuration
 define('MAIL_HOST', $campusDriveEnv('MAIL_HOST'));
+define('MAIL_ENCRYPTION', $campusDriveEnv('MAIL_ENCRYPTION', 'starttls'));
+if (!in_array(MAIL_ENCRYPTION, ['starttls', 'ssl', 'none'], true)) {
+    throw new RuntimeException('MAIL_ENCRYPTION must be starttls, ssl or none, see .env');
+}
+$campusDrivePort = filter_var(
+    $campusDriveEnv('MAIL_PORT', ['starttls' => '587', 'ssl' => '465', 'none' => '25'][MAIL_ENCRYPTION]),
+    FILTER_VALIDATE_INT,
+    ['options' => ['min_range' => 1, 'max_range' => 65535]]
+);
+if ($campusDrivePort === false) {
+    throw new RuntimeException('MAIL_PORT must be a port number between 1 and 65535, see .env');
+}
+define('MAIL_PORT', $campusDrivePort);
+unset($campusDrivePort);
+define('MAIL_AUTH', $campusDriveEnv('MAIL_AUTH', '') === '' || $campusDriveBool('MAIL_AUTH'));
 define('MAIL_USERNAME', $campusDriveEnv('MAIL_USERNAME'));
 define('MAIL_PASSWORD', $campusDriveEnv('MAIL_PASSWORD'));
 define('MAIL_FROM', $campusDriveEnv('MAIL_FROM'));

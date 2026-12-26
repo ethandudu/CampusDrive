@@ -34,7 +34,7 @@ La promotion a atteint `PROMOTION_STORAGE_LIMIT_MB`. Un ambassadeur peut supprim
 
 ## Aucun e-mail n'arrive
 
-Vérifiez les variables `MAIL_*` et les journaux de `php` et `worker`. Les liens de réinitialisation et les alertes de l'antivirus sont envoyés par le worker, le reste par `php`.
+Lancez le [test d'envoi](configuration.md#e-mails), qui affiche l'erreur du serveur, puis vérifiez les journaux de `php` et `worker`. Si la connexion échoue, `MAIL_PORT` et `MAIL_ENCRYPTION` ne correspondent souvent pas : `587` va avec `starttls`, `465` avec `ssl`. Les liens de réinitialisation et les alertes de l'antivirus sont envoyés par le worker, le reste par `php`.
 
 Si les liens mènent à la mauvaise adresse, corrigez `APP_BASE_URL`.
 

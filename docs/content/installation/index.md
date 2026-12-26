@@ -7,7 +7,7 @@ CampusDrive s'installe avec Docker Compose.
 - Un serveur Linux avec Docker et le plugin Compose.
 - Environ 4 Go de mémoire **pour l'antivirus seul**, en plus du reste.
 - Un accès sortant vers Internet : dépendances PHP et signatures de l'antivirus.
-- Un serveur d'envoi d'e-mails (SMTP). Sans lui, personne ne peut activer son compte ni recevoir son code de connexion.
+- Un serveur d'envoi d'e-mails ([SMTP](configuration.md#e-mails)). Sans lui, personne ne peut activer son compte ni recevoir son code de connexion.
 - Un reverse proxy qui assure le HTTPS.
 
 ## Étapes
@@ -76,6 +76,6 @@ Connectez-vous, configurez la double authentification, puis [ajoutez une univers
 - [ ] `COMPOSER_NO_DEV=1`.
 - [ ] Seul le reverse proxy peut atteindre le port 8080.
 - [ ] `docker compose ps` indique que `clamav` est `healthy`.
-- [ ] Un e-mail de test arrive bien.
+- [ ] Un [e-mail de test](configuration.md#e-mails) arrive bien.
 - [ ] `app/privacy.php` et `app/cgu.php` existent.
 - [ ] La [sauvegarde](sauvegarde.md) est en place et vous avez testé une restauration.

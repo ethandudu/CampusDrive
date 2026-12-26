@@ -9,7 +9,7 @@ Entourez de guillemets simples une valeur qui contient une espace, `#` ou `$`.
 | Variable | Rôle |
 |---|---|
 | `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` | Base MariaDB. Pris en compte **uniquement à la création** du volume : les changer ensuite ne change pas la base |
-| `MAIL_HOST`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | Envoi des e-mails |
+| `MAIL_HOST`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | Envoi des [e-mails](#e-mails) |
 | `APP_BASE_URL` | Adresse publique, utilisée dans les liens des e-mails. Par défaut `https://campusdrive.fr` : **à changer sur toute autre instance** |
 | `MFA_KEY` | Chiffre les secrets des applications d'authentification |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Identité du site |
@@ -20,6 +20,33 @@ Entourez de guillemets simples une valeur qui contient une espace, `#` ou `$`.
     Gardez-la séparée des sauvegardes de la base. Si elle est perdue ou modifiée, les applications d'authentification ne fonctionnent plus et leurs propriétaires doivent se connecter avec un code de secours.
 
 Les clés S3 ne doivent contenir que des lettres et des chiffres, et les trois identités doivent avoir des valeurs différentes.
+
+## E-mails
+
+Sans e-mails, personne ne peut activer son compte ni recevoir son code de connexion.
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `MAIL_HOST` | obligatoire | Adresse du serveur SMTP |
+| `MAIL_ENCRYPTION` | `starttls` | `starttls`, `ssl` (chiffré dès la connexion) ou `none` |
+| `MAIL_PORT` | selon le chiffrement | `587` avec `starttls`, `465` avec `ssl`, `25` avec `none` |
+| `MAIL_AUTH` | `true` | `false` si le serveur ne demande pas de mot de passe |
+| `MAIL_USERNAME`, `MAIL_PASSWORD` | obligatoires | Identifiants SMTP. Ignorés avec `MAIL_AUTH=false`, mais ils ne doivent pas être vides |
+| `MAIL_FROM` | obligatoire | Adresse de l'expéditeur, qui reçoit aussi les messages du formulaire de contact |
+| `MAIL_FROM_NAME` | `CampusDrive` | Nom de l'expéditeur |
+
+Avec `starttls` et `ssl`, le certificat du serveur doit être valide et correspondre à `MAIL_HOST`.
+
+!!! warning "`none` n'est pas chiffré"
+    Les codes de connexion et le mot de passe SMTP circulent en clair. Réservez-le à un serveur situé sur la même machine ou sur un réseau privé.
+
+Pour tester l'envoi, avec votre propre adresse :
+
+```bash
+docker compose exec -T php php -r 'require "utils/mail.php"; var_dump((new Mailer())->sendMail("vous@example.com", "Test CampusDrive", "Test"));'
+```
+
+La commande doit afficher `bool(true)`. Sinon, elle affiche aussi l'erreur du serveur.
 
 ## Réseau et sécurité
 
