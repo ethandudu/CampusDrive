@@ -1678,6 +1678,44 @@ final class AdminPagesTest extends TestCase
         $this->assertSame([[$adminId, "account: {$email} ({$userId})"], [null, "account: {$adminEmail} ({$adminId})"]], $logs->fetchAll(PDO::FETCH_NUM));
     }
 
+    /** An administrator cannot turn their only app off, but a recovery code is enough to move to another phone. */
+    public function testALostAppIsReplacedWithARecoveryCode(): void
+    {
+        [$userId, $email] = $this->createUser('admin');
+        $mfa = new MfaRepository($this->db);
+        $totp = new \RobThree\Auth\TwoFactorAuth(new \RobThree\Auth\Providers\Qr\QRServerProvider());
+        $lost = MfaRepository::newSecret();
+        $codes = $mfa->enableApp($userId, $lost, $totp->getCode($lost));
+        $stored = fn(): string => (string) $this->db->query("SELECT secret FROM user_totp WHERE user_id = '$userId'")->fetchColumn();
+        $before = $stored();
+        $post = function (array $fields): string {
+            [, $page] = $this->send('security.php');
+            $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match));
+            return $this->send('security.php', ['csrf_token' => $match[1]] + $fields)[1];
+        };
+
+        [, $login] = $this->send('login.php');
+        preg_match('/name="csrf_token" value="([^"]+)"/', $login, $match);
+        $this->send('login.php', ['csrf_token' => $match[1], 'email' => $email, 'password' => 'Password123!', 'action' => 'login']);
+        $this->postLoginCode(['code' => $codes[0]]);
+
+        $this->assertStringNotContainsString('id="app-secret"', $post(['action' => 'start_app', 'current_password' => 'Password123!']));
+        $this->assertStringNotContainsString('id="app-secret"', $post(['action' => 'start_app', 'current_password' => 'Wrong123!', 'code' => $codes[1]]));
+        $page = $post(['action' => 'start_app', 'current_password' => 'Password123!', 'code' => $codes[1]]);
+        $this->assertSame(1, preg_match('/id="app-secret">([A-Z2-7 ]+)</', $page, $match));
+        $new = str_replace(' ', '', $match[1]);
+        $post(['action' => 'confirm_app', 'code' => $totp->getCode($new) === '000000' ? '111111' : '000000']);
+        $this->assertSame($before, $stored(), 'the previous app stays until the new one is confirmed');
+
+        $this->assertStringContainsString('L’application est remplacée', $post(['action' => 'confirm_app', 'code' => $totp->getCode($new)]));
+        $this->assertNotSame($before, $stored());
+        $this->assertSame(8, $mfa->countRecoveryCodes($userId), 'the other recovery codes are kept');
+        $this->db->prepare('UPDATE user_totp SET last_step = 0 WHERE user_id = ?')->execute([$userId]);
+        $this->assertNull($mfa->consume($userId, $totp->getCode($lost)));
+        $this->assertSame('app', $mfa->consume($userId, $totp->getCode($new)));
+        $this->assertSame(1, (int) $this->db->query("SELECT COUNT(*) FROM logs WHERE action = 'mfa_replaced' AND user_id = '$userId'")->fetchColumn());
+    }
+
     public function testTheLanguageChosenOnTheHomePageIsKeptByTheAccount(): void
     {
         [$userId, $email] = $this->createUser('student');

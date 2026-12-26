@@ -2,12 +2,13 @@
 /**
  * The protection of the account changed: an unauthorized change is noticed quickly.
  *
- * @var 'enabled'|'disabled'|'passkey_added'|'passkey_deleted'|'recovery_used'|'recovery_renewed'|'reset' $event
+ * @var 'enabled'|'replaced'|'disabled'|'passkey_added'|'passkey_deleted'|'recovery_used'|'recovery_renewed'|'reset' $event
  */
 
 $last = 'Sans application ni passkey, un code par e-mail vous sera demandé à la connexion.';
 $what = match ($event) {
     'enabled' => 'L’application d’authentification a été activée sur votre compte.',
+    'replaced' => 'L’application d’authentification de votre compte a été remplacée. L’ancienne ne fonctionne plus.',
     'disabled' => 'L’application d’authentification a été désactivée sur votre compte. ' . $last,
     'passkey_added' => 'Une passkey a été ajoutée à votre compte.',
     'passkey_deleted' => 'Une passkey a été supprimée de votre compte. ' . $last,

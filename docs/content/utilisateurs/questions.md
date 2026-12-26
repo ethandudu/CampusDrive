@@ -24,7 +24,7 @@ Trop de mots de passe faux ont été saisis. Attendez 15 minutes ou réinitialis
 
 ### J'ai perdu mon téléphone
 
-Connectez-vous avec un code de secours. Dans **Sécurité**, désactivez l'ancienne application, puis configurez la nouvelle. Chaque changement demande un autre code de secours.
+Connectez-vous avec un code de secours. Dans **Sécurité**, cliquez sur **Remplacer l'application** avec un autre code de secours, puis configurez la nouvelle. L'ancienne fonctionne jusque-là.
 
 Si vous êtes ambassadeur ou administrateur, votre dernier moyen de connexion ne peut pas être retiré : ajoutez d'abord une passkey.
 

@@ -65,7 +65,7 @@ final class EmailTemplatesTest extends TestCase
 
     public function testEverySecurityEventHasAText(): void
     {
-        foreach (['enabled', 'disabled', 'passkey_added', 'passkey_deleted', 'recovery_used', 'recovery_renewed', 'reset'] as $event) {
+        foreach (['enabled', 'replaced', 'disabled', 'passkey_added', 'passkey_deleted', 'recovery_used', 'recovery_renewed', 'reset'] as $event) {
             $this->assertNotSame(renderEmail('mfa_changed', 'fr', ['event' => $event]), renderEmail('mfa_changed', 'en', ['event' => $event]));
         }
     }

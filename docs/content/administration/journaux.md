@@ -26,7 +26,7 @@ La page **Journaux** affiche 50 entrées par page, de la plus récente à la plu
 | `password_reset_request` | Lien demandé avec **Mot de passe oublié ?**, que l'adresse ait un compte ou non |
 | `password_reset_sent` | Lien envoyé par un administrateur |
 | `sessions_revoked` | Autres appareils déconnectés |
-| `mfa_enabled`, `mfa_disabled`, `passkey_added`, `passkey_deleted`, `recovery_codes_renewed` | Double authentification modifiée par la personne |
+| `mfa_enabled`, `mfa_replaced`, `mfa_disabled`, `passkey_added`, `passkey_deleted`, `recovery_codes_renewed` | Double authentification modifiée par la personne |
 | `mfa_reset` | Double authentification retirée par un administrateur ou depuis le serveur |
 | `account_email_changed` | Adresse changée par un administrateur |
 | `account_deleted` | Compte supprimé par la personne ou par un administrateur |

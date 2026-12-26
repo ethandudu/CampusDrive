@@ -86,11 +86,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'cancel_setup') {
         unset($_SESSION['mfa_setup']);
-    } elseif ($action === 'start_app' && !$hasApp) {
+    } elseif ($action === 'start_app') {
         if (($error = $refusal()) === '') {
             $_SESSION['mfa_setup'] = ['type' => 'app', 'secret' => MfaRepository::newSecret(), 'time' => time()];
         }
-    } elseif ($action === 'confirm_app' && !$hasApp) {
+    } elseif ($action === 'confirm_app') {
         $setup = $setupOf('app');
         if ($setup === null) {
             $error = t('mfa_setup_expired');
@@ -99,8 +99,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($recoveryCodes === null) {
                 $error = t('mfa_code_invalid');
             } else {
-                $notify(LogRepository::ACTION_MFA_ENABLED, 'enabled');
-                $success = t('mfa_app_enabled');
+                // With an app already on, the new one takes its place: until this code, the old one kept working.
+                $notify($hasApp ? LogRepository::ACTION_MFA_REPLACED : LogRepository::ACTION_MFA_ENABLED, $hasApp ? 'replaced' : 'enabled');
+                $success = t($hasApp ? 'mfa_app_replaced' : 'mfa_app_enabled');
             }
         }
     } elseif ($action === 'start_passkey') {
@@ -167,7 +168,7 @@ $passkeys = $mfa->passkeys($userId);
 $protected = $hasApp || $passkeys !== [];
 $isLastMethod = $required && (int) $hasApp + count($passkeys) === 1;
 $mustSetUp = $required && !$protected;
-$appSetup = $hasApp ? null : $setupOf('app');
+$appSetup = $setupOf('app');
 $passkeySetup = $setupOf('passkey');
 if ($appSetup === null && $passkeySetup === null) {
     unset($_SESSION['mfa_setup']);
@@ -224,6 +225,7 @@ function securityEscape(string $value): string { return htmlspecialchars($value,
                 <section class="card shadow-sm mb-4">
                     <div class="card-header bg-white fw-bold"><?= t('mfa_app') ?></div>
                     <div class="card-body">
+                        <?php if ($hasApp): ?><p><?= t('mfa_replace_help') ?></p><?php endif; ?>
                         <ol>
                             <li><?= t('mfa_step_install') ?></li>
                             <li><?= t('mfa_step_scan') ?></li>
@@ -237,7 +239,7 @@ function securityEscape(string $value): string { return htmlspecialchars($value,
                             <input type="hidden" name="csrf_token" value="<?= securityEscape($_SESSION['csrf_token']) ?>">
                             <label for="code" class="form-label"><?= t('login_code') ?></label>
                             <input type="text" class="form-control mb-3" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required autofocus>
-                            <button type="submit" name="action" value="confirm_app" class="btn btn-primary"><?= t('mfa_enable') ?></button>
+                            <button type="submit" name="action" value="confirm_app" class="btn btn-primary"><?= t($hasApp ? 'mfa_replace' : 'mfa_enable') ?></button>
                             <button type="submit" name="action" value="cancel_setup" class="btn btn-outline-secondary" formnovalidate><?= t('cancel') ?></button>
                         </form>
                     </div>
@@ -288,6 +290,7 @@ function securityEscape(string $value): string { return htmlspecialchars($value,
                         <div class="card-body">
                             <p><?= t($hasApp ? 'mfa_app_enabled_help' : 'mfa_app_help') ?></p>
                             <?php if ($hasApp): ?>
+                                <button type="submit" name="action" value="start_app" class="btn btn-outline-primary"><?= t('mfa_replace') ?></button>
                                 <button type="submit" name="action" value="disable_app" class="btn btn-outline-danger" <?= $isLastMethod ? 'disabled' : $confirm('mfa_disable_confirmation') ?>><?= t('mfa_disable') ?></button>
                                 <?php if ($isLastMethod): ?><div class="form-text"><?= t('mfa_last_method') ?></div><?php endif; ?>
                             <?php else: ?>

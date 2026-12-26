@@ -2,12 +2,13 @@
 /**
  * The protection of the account changed: an unauthorized change is noticed quickly.
  *
- * @var 'enabled'|'disabled'|'passkey_added'|'passkey_deleted'|'recovery_used'|'recovery_renewed'|'reset' $event
+ * @var 'enabled'|'replaced'|'disabled'|'passkey_added'|'passkey_deleted'|'recovery_used'|'recovery_renewed'|'reset' $event
  */
 
 $last = 'Without an app or a passkey, you will be asked for a code sent by email when signing in.';
 $what = match ($event) {
     'enabled' => 'The authentication app was turned on for your account.',
+    'replaced' => 'The authentication app of your account was replaced. The previous one no longer works.',
     'disabled' => 'The authentication app was turned off for your account. ' . $last,
     'passkey_added' => 'A passkey was added to your account.',
     'passkey_deleted' => 'A passkey was deleted from your account. ' . $last,
