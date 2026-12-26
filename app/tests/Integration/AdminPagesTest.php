@@ -1716,6 +1716,62 @@ final class AdminPagesTest extends TestCase
         $this->assertSame(1, (int) $this->db->query("SELECT COUNT(*) FROM logs WHERE action = 'mfa_replaced' AND user_id = '$userId'")->fetchColumn());
     }
 
+    public function testTheLastRecoveryCodeLetsCreateNewOnes(): void
+    {
+        [$userId, $email] = $this->createUser('student');
+        $mfa = new MfaRepository($this->db);
+        $totp = new \RobThree\Auth\TwoFactorAuth(new \RobThree\Auth\Providers\Qr\QRServerProvider());
+        $secret = MfaRepository::newSecret();
+        $codes = $mfa->enableApp($userId, $secret, $totp->getCode($secret));
+        $keepOne = fn(string $code) => $this->db->prepare('DELETE FROM recovery_codes WHERE user_id = ? AND code_hash <> ?')
+            ->execute([$userId, hash('sha256', str_replace('-', '', $code))]);
+        $signIn = function (string $code) use ($email): array {
+            $this->cookie = '';
+            [, $login] = $this->send('login.php');
+            preg_match('/name="csrf_token" value="([^"]+)"/', $login, $match);
+            $this->send('login.php', ['csrf_token' => $match[1], 'email' => $email, 'password' => 'Password123!', 'action' => 'login']);
+            return $this->postLoginCode(['code' => $code])[0];
+        };
+        $post = function (array $fields): string {
+            [, $page] = $this->send('security.php');
+            $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $page, $match));
+            return $this->send('security.php', ['csrf_token' => $match[1]] + $fields)[1];
+        };
+
+        // A session opened with the app cannot do without a code, even when none is left.
+        $this->db->prepare('UPDATE user_totp SET last_step = 0 WHERE user_id = ?')->execute([$userId]);
+        $this->assertContains('Location: discover.php', $signIn($totp->getCode($secret)));
+        $appSession = $this->cookie;
+
+        $keepOne($codes[0]);
+        $this->assertContains('Location: security.php', $signIn($codes[0]));
+        $lastCodeSession = $this->cookie;
+        $this->assertStringContainsString('id="last-code-used"', $this->send('security.php')[1]);
+        $this->cookie = $appSession;
+        $this->assertStringNotContainsString('id="last-code-used"', $this->send('security.php')[1]);
+        $post(['action' => 'renew_codes', 'current_password' => 'Password123!']);
+        $this->assertSame(0, $mfa->countRecoveryCodes($userId));
+
+        // The other one can only create codes, with the password.
+        $this->cookie = $lastCodeSession;
+        $post(['action' => 'renew_codes', 'current_password' => 'Wrong123!']);
+        $post(['action' => 'disable_app', 'current_password' => 'Password123!']);
+        $this->assertStringNotContainsString('id="app-secret"', $post(['action' => 'start_app', 'current_password' => 'Password123!']));
+        $this->assertTrue($mfa->hasApp($userId));
+        $this->assertSame(0, $mfa->countRecoveryCodes($userId));
+        $page = $post(['action' => 'renew_codes', 'current_password' => 'Password123!']);
+        $this->assertSame(1, preg_match('/id="recovery-codes-list">([^<]+)</', $page, $match));
+        $this->assertStringNotContainsString('id="last-code-used"', $page);
+        $new = explode("\n", trim($match[1]));
+        $this->assertStringNotContainsString('id="recovery-codes-list"', $post(['action' => 'renew_codes', 'current_password' => 'Password123!']), 'only once');
+        $this->assertContains('Location: discover.php', $signIn($new[0]));
+
+        // The last code used on the security page: the same, if the new app is not confirmed.
+        $keepOne($new[1]);
+        $this->assertStringContainsString('id="app-secret"', $post(['action' => 'start_app', 'current_password' => 'Password123!', 'code' => $new[1]]));
+        $this->assertStringContainsString('id="last-code-used"', $post(['action' => 'cancel_setup']));
+    }
+
     public function testTheLanguageChosenOnTheHomePageIsKeptByTheAccount(): void
     {
         [$userId, $email] = $this->createUser('student');

@@ -19,6 +19,9 @@ require_once 'utils/qr_code.php';
  * The second factor of the signed-in account: authentication app, passkeys and recovery codes. Every change takes
  * the password, and also a code or a passkey once the account has one: a session left open is not enough.
  *
+ * Exception: the session that used the last recovery code can create new ones with the password alone. Without it, someone
+ * who lost their app could no longer change anything, nor sign in again.
+ *
  * Administrators and ambassadors must have an app or a passkey (requireSecondFactor()), and cannot remove their last one.
  */
 
@@ -52,20 +55,27 @@ $notify = static function (string $action, string $event) use ($userId, $user): 
     (new LogRepository())->log($action, true, $userId);
     sendUserEmail($user, 'mfa_changed', ['event' => $event]);
 };
+/** Whether this session used the last recovery code, and no code was created since. */
+$usedLastCode = static fn(): bool => ($_SESSION['last_recovery_code_used'] ?? null) === $userId
+    && $mfa->isProtected($userId) && $mfa->countRecoveryCodes($userId) === 0;
 /** Checks the password, and the code or passkey of an account that has one. Returns the error to show, or ''. */
-$refusal = static function () use ($users, $mfa, $userId): string {
+$refusal = static function (bool $passwordOnly = false) use ($users, $mfa, $userId): string {
     if (!$users->verifyPassword($userId, inputString($_POST, 'current_password'))) {
         recordFailedReauthentication();
         return t('current_password_incorrect');
     }
     clearFailedReauthentications();
-    if (!$mfa->isProtected($userId)) {
+    if ($passwordOnly || !$mfa->isProtected($userId)) {
         return '';
     }
     if (inputString($_POST, 'passkey') !== '') {
         return $mfa->usePasskey($userId, inputString($_POST, 'passkey'), takePasskeyChallenge()) ? '' : t('passkey_refused');
     }
-    return $mfa->consume($userId, inputString($_POST, 'code'), $locked) !== null ? '' : t($locked ? 'mfa_code_locked' : 'mfa_code_invalid');
+    $method = $mfa->consume($userId, inputString($_POST, 'code'), $locked);
+    if ($method === 'recovery' && $mfa->countRecoveryCodes($userId) === 0) {
+        $_SESSION['last_recovery_code_used'] = $userId;
+    }
+    return $method !== null ? '' : t($locked ? 'mfa_code_locked' : 'mfa_code_invalid');
 };
 $setupOf = static function (string $type): ?array {
     $setup = $_SESSION['mfa_setup'] ?? null;
@@ -147,7 +157,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit;
         }
     } elseif ($action === 'renew_codes' && $wasProtected) {
-        if (($error = $refusal()) === '') {
+        if (($error = $refusal($usedLastCode())) === '') {
             $recoveryCodes = $mfa->renewRecoveryCodes($userId);
             $notify(LogRepository::ACTION_RECOVERY_CODES_RENEWED, 'recovery_renewed');
             $success = t('mfa_codes_renewed');
@@ -155,7 +165,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($recoveryCodes !== null) {
-        unset($_SESSION['mfa_setup']);
+        unset($_SESSION['mfa_setup'], $_SESSION['last_recovery_code_used']);
         if (!$wasProtected) {
             // The other devices were remembered without the app or passkey.
             (new RememberTokenRepository())->keepOnly($user, rememberToken() ?? '');
@@ -174,6 +184,7 @@ if ($appSetup === null && $passkeySetup === null) {
     unset($_SESSION['mfa_setup']);
 }
 $codesLeft = $protected ? $mfa->countRecoveryCodes($userId) : 0;
+$mustRenewCodes = $usedLastCode();
 $confirm = static fn(string $key): string => 'onclick="return confirm(' . securityEscape((string) json_encode(t($key))) . ');"';
 function securityEscape(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
 ?>
@@ -197,6 +208,7 @@ function securityEscape(string $value): string { return htmlspecialchars($value,
                 <?php if (!$mustSetUp): ?><a class="btn btn-outline-secondary" href="settings.php"><?= t('back') ?></a><?php endif; ?>
             </div>
             <?php if ($mustSetUp): ?><div class="alert alert-warning" id="mfa-required"><?= t('mfa_required') ?></div><?php endif; ?>
+            <?php if ($mustRenewCodes): ?><div class="alert alert-warning" id="last-code-used"><?= t('mfa_last_code_used') ?></div><?php endif; ?>
             <?php if ($error): ?><div class="alert alert-danger"><?= securityEscape($error) ?></div><?php endif; ?>
             <?php if ($success): ?><div class="alert alert-success"><?= securityEscape($success) ?></div><?php endif; ?>
 
@@ -274,7 +286,7 @@ function securityEscape(string $value): string { return htmlspecialchars($value,
                             <?php if ($protected): ?>
                                 <div class="col-md-6">
                                     <label for="code" class="form-label"><?= t($hasApp ? 'mfa_code_or_recovery' : 'mfa_recovery_code') ?></label>
-                                    <input type="text" class="form-control" id="code" name="code" autocomplete="one-time-code" maxlength="30" <?= $passkeys === [] ? 'required' : '' ?>>
+                                    <input type="text" class="form-control" id="code" name="code" autocomplete="one-time-code" maxlength="30" <?= $passkeys === [] && !$mustRenewCodes ? 'required' : '' ?>>
                                     <?php if ($passkeys !== []): ?><div class="form-text"><?= t('mfa_code_or_passkey_help') ?></div><?php endif; ?>
                                 </div>
                             <?php endif; ?>

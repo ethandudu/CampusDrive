@@ -60,6 +60,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($method === 'recovery') {
             (new LogRepository())->log(LogRepository::ACTION_RECOVERY_CODE_USED, true, (string) $user['id']);
             sendUserEmail($user, 'mfa_changed', ['event' => 'recovery_used']);
+            if ($mfa->countRecoveryCodes((string) $user['id']) === 0) {
+                // Nothing left for the next sign-in: this session can create new codes (security.php).
+                $_SESSION['last_recovery_code_used'] = (string) $user['id'];
+                completeSignIn($user, $signIn['remember'], 'security.php');
+            }
         }
         if ($method !== null) {
             completeSignIn($user, $signIn['remember'], $signIn['return_path']);

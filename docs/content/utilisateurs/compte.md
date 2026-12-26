@@ -31,7 +31,7 @@ Après 10 mots de passe faux en 15 minutes, un code à recopier est demandé. Ap
 
 La page **Sécurité**, accessible depuis **Paramètres**, permet d'ajouter une application d'authentification et jusqu'à 10 passkeys. C'est facultatif pour un membre, mais **obligatoire pour les administrateurs et les ambassadeurs d'une promotion active**.
 
-CampusDrive donne alors 10 codes de secours, utilisables une fois chacun. Enregistrez-les ailleurs que sur votre téléphone : ils ne sont plus affichés ensuite.
+CampusDrive donne alors 10 codes de secours, utilisables une fois chacun. Enregistrez-les ailleurs que sur votre téléphone : ils ne sont plus affichés ensuite. Après une connexion avec le dernier, créez-en de nouveaux avant de vous déconnecter : votre mot de passe suffit.
 
 Chaque changement sur cette page demande votre mot de passe et, si vous en avez déjà un, un second moyen de connexion. Il vous est signalé par e-mail.
 
