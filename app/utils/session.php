@@ -121,6 +121,7 @@ function resumeRememberedSession(): void
     startAuthenticatedSession($user);
     $_SESSION['locale'] = $user['language'];
     $_SESSION['dyslexic_mode'] = (bool) $user['dyslexic_mode'];
+    $_SESSION['time_zone'] = $user['time_zone'];
     (new UserRepository())->recordLogin((string) $user['id']);
     (new LogRepository())->log(LogRepository::ACTION_LOGIN_REMEMBERED, true, (string) $user['id']);
 }

@@ -87,4 +87,4 @@ Le site doit être ouvert exactement à l'adresse de `APP_BASE_URL`, en HTTPS (o
 
 ## Les heures affichées sont décalées
 
-CampusDrive affiche les heures en UTC : 1 heure de moins que l'heure de Paris en hiver, 2 en été.
+Chacun choisit son fuseau horaire dans **Paramètres** ; celui de Paris est utilisé par défaut. Si le bon fuseau est choisi, vérifiez l'horloge du serveur avec `date -u`.

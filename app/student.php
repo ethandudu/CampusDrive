@@ -361,8 +361,11 @@ if (!$my_pending_files) {
     // here keeps the page safe even if one was stored as is.
     const escapeStored = value => escapeHtml(decodeHtmlEntities(value));
 
+    // The server sends UTC dates without a time zone ("2026-01-31 12:00:00"), which the browser would read as local time.
+    const parseUtc = value => new Date(`${value.replace(' ', 'T')}Z`);
+    const formatDate = value => parseUtc(value).toLocaleString(locale, {timeZone: <?= json_encode(displayTimeZone()) ?>});
     const timestamp = value => {
-        const time = value ? new Date(value).getTime() : NaN;
+        const time = value ? parseUtc(value).getTime() : NaN;
         return Number.isNaN(time) ? '' : time;
     };
 
@@ -423,7 +426,7 @@ if (!$my_pending_files) {
                                     </button>
                                 </td>
                                 <td>${Number(folder.file_count) || 0}</td>
-                                <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? new Date(folder.created_at).toLocaleString(locale) : ''}</td>
+                                <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? formatDate(folder.created_at) : ''}</td>
                                 <td></td>
                             </tr>
                         `);
@@ -437,7 +440,7 @@ if (!$my_pending_files) {
                             <tr data-sort-group="1">
                                 <td data-sort-value="${escapeHtml(file.original_name)}">📄 ${escapeHtml(file.original_name)}</td>
                                 <td></td>
-                                <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? new Date(file.created_at).toLocaleString(locale) : ''}</td>
+                                <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? formatDate(file.created_at) : ''}</td>
                                 <td><a href="view.php?id=${escapeHtml(encodeURIComponent(file.id))}" target="_blank" class="btn btn-sm btn-outline-info">${labels.view}</a></td>
                             </tr>
                         `);
@@ -475,7 +478,7 @@ if (!$my_pending_files) {
                             </button>
                         </td>
                         <td>${Number(folder.file_count) || 0}</td>
-                        <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? new Date(folder.created_at).toLocaleString(locale) : ''}</td>
+                        <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? formatDate(folder.created_at) : ''}</td>
                         <td></td>
                     </tr>
                 `);
@@ -483,7 +486,7 @@ if (!$my_pending_files) {
                     <tr data-sort-group="1">
                         <td data-sort-value="${escapeHtml(file.original_name)}">📄 <div class="small text-muted">${escapeStored(file.path)}</div>${escapeHtml(file.original_name)}</td>
                         <td></td>
-                        <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? new Date(file.created_at).toLocaleString(locale) : ''}</td>
+                        <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? formatDate(file.created_at) : ''}</td>
                         <td><a href="view.php?id=${escapeHtml(encodeURIComponent(file.id))}" target="_blank" class="btn btn-sm btn-outline-info">${labels.view}</a></td>
                     </tr>
                 `));

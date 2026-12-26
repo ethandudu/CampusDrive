@@ -60,4 +60,4 @@ Tant qu'il n'est pas validé, annulez l'envoi. Ensuite, demandez à un ambassade
 
 ### Les heures sont décalées
 
-Elles sont affichées en UTC : 1 heure de moins que l'heure de Paris en hiver, 2 en été.
+Elles sont affichées à l'heure de Paris par défaut. Choisissez votre **Fuseau horaire** dans **Paramètres**.

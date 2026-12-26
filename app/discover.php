@@ -195,7 +195,7 @@ function hubEscape(string $value): string { return htmlspecialchars($value, ENT_
                                                 </form>
                                             <?php elseif ($promotion['join_policy'] === 'request' && ($joinRequest['can_ask_again_at'] ?? null) !== null): ?>
                                                 <span class="badge bg-danger" data-request="rejected"><?= t('join_request_rejected') ?></span>
-                                                <small class="text-muted d-block"><?= t('join_request_again_on', ['date' => date('d/m/Y H:i', strtotime((string) $joinRequest['can_ask_again_at']))]) ?></small>
+                                                <small class="text-muted d-block"><?= t('join_request_again_on', ['date' => displayDate((string) $joinRequest['can_ask_again_at'])]) ?></small>
                                             <?php elseif ($promotion['join_policy'] === 'request'): ?>
                                                 <form method="POST" action="discover.php">
                                                     <input type="hidden" name="csrf_token" value="<?= hubEscape($_SESSION['csrf_token']) ?>">

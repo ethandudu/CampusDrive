@@ -1737,6 +1737,35 @@ final class AdminPagesTest extends TestCase
         $this->assertSame(1, $stored());
     }
 
+    public function testTheTimeZoneIsKeptByTheAccount(): void
+    {
+        [$userId, $email] = $this->createUser('admin');
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id, created_at) VALUES (?, 'Time zone', 'active', ?, '2026-01-15 22:30:00')")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
+        $page = 'admin_promotion.php?id=' . $this->promotionId;
+        $choose = function (string $timeZone): string {
+            [, $body] = $this->request('settings.php');
+            $this->assertSame(1, preg_match('/name="csrf_token" value="([^"]+)"/', $body, $match));
+            return $this->request('settings.php', ['csrf_token' => $match[1], 'action' => 'update_time_zone', 'time_zone' => $timeZone])[1];
+        };
+        $stored = $this->db->prepare('SELECT time_zone FROM users WHERE id = ?');
+
+        $this->login($email);
+        $this->assertStringContainsString('<option value="Europe/Paris" selected>', $this->request('settings.php')[1]);
+        $this->assertStringContainsString('15/01/2026', $this->request($page)[1]);
+
+        $choose('Indian/Reunion');
+        $this->assertStringContainsString('16/01/2026', $this->request($page)[1]);
+        $this->assertStringContainsString('alert-danger', $choose('Nowhere/Unknown'));
+        $stored->execute([$userId]);
+        $this->assertSame('Indian/Reunion', $stored->fetchColumn());
+
+        $this->cookie = '';
+        $this->login($email);
+        $this->assertStringContainsString('16/01/2026', $this->request($page)[1]);
+    }
+
     /** PHP drops all the fields of a request above post_max_size, the promotion included. */
     public function testAFileTooLargeIsRefusedOnThePageOfThePromotion(): void
     {

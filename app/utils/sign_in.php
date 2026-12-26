@@ -77,6 +77,7 @@ function completeSignIn(array $user, bool $remember, ?string $returnPath): never
     }
     $_SESSION['locale'] = array_key_exists($user['language'] ?? '', SUPPORTED_LOCALES) ? $user['language'] : DEFAULT_LOCALE;
     $_SESSION['dyslexic_mode'] = (bool) $user['dyslexic_mode'];
+    $_SESSION['time_zone'] = $user['time_zone'];
     header('Location: ' . ($returnPath ?? userHomePage((string) $user['id'], (string) $user['role'])));
     exit;
 }

@@ -270,6 +270,10 @@ BEGIN
         ALTER TABLE users
             ADD COLUMN IF NOT EXISTS dyslexic_mode BOOLEAN NOT NULL DEFAULT FALSE AFTER language;
 
+        -- The time zone the dates are shown in; they are stored in UTC.
+        ALTER TABLE users
+            ADD COLUMN IF NOT EXISTS time_zone VARCHAR(64) NOT NULL DEFAULT 'Europe/Paris' AFTER dyslexic_mode;
+
         -- What an action concerned, beyond the account that performed it (membership changes).
         ALTER TABLE logs
             ADD COLUMN IF NOT EXISTS details VARCHAR(500) DEFAULT NULL AFTER ip_address;

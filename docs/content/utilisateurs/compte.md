@@ -47,6 +47,8 @@ Dans **Paramètres**, choisissez la langue du site et des e-mails, français ou 
 
 Le **Mode dyslexique** affiche le site avec la police OpenDyslexic et des lignes plus espacées. Il est enregistré dans votre compte. Sans compte, vous pouvez l'activer depuis la page d'accueil pour la durée de votre visite.
 
+Le **Fuseau horaire** est celui des dates et des heures affichées sur le site. Celui de Paris est utilisé par défaut ; votre choix est enregistré dans votre compte.
+
 ## Déconnecter ses autres appareils
 
 Dans **Paramètres**, vous pouvez fermer toutes vos autres sessions en confirmant votre mot de passe. Un changement ou une réinitialisation du mot de passe les ferme aussi.

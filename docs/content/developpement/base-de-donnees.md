@@ -47,7 +47,7 @@ Une nouvelle colonne doit garder le texte tel quel : c'est l'affichage qui écha
 
 - Les identifiants sont des `UUID`, sauf dans `logs` et `jobs`.
 - Les jetons envoyés par e-mail ne sont enregistrés que sous forme d'empreinte SHA-256.
-- Les heures sont en UTC.
+- Les heures sont enregistrées en UTC. `displayDate()` les convertit à l'affichage dans le fuseau horaire du compte (`users.time_zone`).
 - Les requêtes sont préparées, sans émulation.
 
 ## Modifier le schéma

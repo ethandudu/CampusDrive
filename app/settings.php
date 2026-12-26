@@ -29,7 +29,7 @@ if (isset($_GET['error'])) {
     }
 } elseif (isset($_GET['success'])) {
     // Only known keys reach t(): the translations may contain trusted HTML.
-    if (in_array($_GET['success'], ['language_updated', 'display_updated', 'promotion_left', 'ambassador_stepped_down'], true)) {
+    if (in_array($_GET['success'], ['language_updated', 'display_updated', 'time_zone_updated', 'promotion_left', 'ambassador_stepped_down'], true)) {
         $success = t($_GET['success']);
     }
 }
@@ -63,6 +63,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'updat
     $_SESSION['dyslexic_mode'] = $dyslexicMode;
     header('Location: settings.php?success=display_updated');
     exit;
+}
+
+// Handle time zone update
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'update_time_zone') {
+    $timeZone = inputString($_POST, 'time_zone');
+    if (!in_array($timeZone, DateTimeZone::listIdentifiers(), true)) {
+        $error = t('invalid_time_zone');
+    } else {
+        $userRepository->updateUserTimeZone((string) $user['id'], $timeZone);
+        $_SESSION['time_zone'] = $timeZone;
+        header('Location: settings.php?success=time_zone_updated');
+        exit;
+    }
 }
 
 // Handle account deletion
@@ -261,6 +274,25 @@ $lastAmbassadorOf = (new MembershipRepository())->promotionsWhereLastAmbassador(
                             <input type="checkbox" class="form-check-input" role="switch" id="dyslexic_mode" name="dyslexic_mode" value="1" aria-describedby="dyslexic_mode_help" <?= dyslexicMode() ? 'checked' : '' ?>>
                             <label for="dyslexic_mode" class="form-check-label"><?= t('dyslexic_mode') ?></label>
                             <div class="form-text" id="dyslexic_mode_help"><?= t('dyslexic_mode_help') ?></div>
+                        </div>
+                        <button type="submit" class="btn btn-primary"><?= t('save') ?></button>
+                    </form>
+                </div>
+            </div>
+            <div class="card shadow-sm mb-4">
+                <div class="card-header bg-white fw-bold"><?= t('time_zone') ?></div>
+                <div class="card-body">
+                    <form method="POST">
+                        <input type="hidden" name="action" value="update_time_zone">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token']) ?>">
+                        <div class="mb-3">
+                            <label for="time_zone" class="form-label"><?= t('time_zone') ?></label>
+                            <select id="time_zone" name="time_zone" class="form-select" aria-describedby="time_zone_help">
+                                <?php foreach (DateTimeZone::listIdentifiers() as $timeZone): ?>
+                                    <option value="<?= $timeZone ?>" <?= displayTimeZone() === $timeZone ? 'selected' : '' ?>><?= str_replace('_', ' ', $timeZone) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <div class="form-text" id="time_zone_help"><?= t('time_zone_help') ?></div>
                         </div>
                         <button type="submit" class="btn btn-primary"><?= t('save') ?></button>
                     </form>

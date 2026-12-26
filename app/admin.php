@@ -139,7 +139,7 @@ $plain = static fn(?string $value): string => htmlspecialchars(html_entity_decod
                                 <td class="align-middle fw-bold"><?= $plain($promo['name']) ?></td>
                                 <td class="align-middle"><?= $plain($promo['university_name']) ?></td>
                                 <td class="align-middle"><?= $promo['requester_email'] !== null ? $plain($promo['requester_email']) : '—' ?></td>
-                                <td class="align-middle"><?= date('d/m/Y H:i', strtotime($promo['created_at'])) ?></td>
+                                <td class="align-middle"><?= displayDate($promo['created_at']) ?></td>
                                 <td class="text-end">
                                     <form method="POST" class="d-inline">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">

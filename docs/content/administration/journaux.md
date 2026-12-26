@@ -1,6 +1,6 @@
 # Lire les journaux
 
-La page **Journaux** affiche 50 entrées par page, de la plus récente à la plus ancienne. La recherche porte sur l'adresse e-mail, l'adresse IP, l'identifiant du compte et les détails. Les heures sont en UTC.
+La page **Journaux** affiche 50 entrées par page, de la plus récente à la plus ancienne. La recherche porte sur l'adresse e-mail, l'adresse IP, l'identifiant du compte et les détails. Les heures suivent le fuseau horaire choisi dans vos **Paramètres**.
 
 !!! warning "Données personnelles"
     Chaque affichage de la page est enregistré à votre nom, y compris un changement de filtre.

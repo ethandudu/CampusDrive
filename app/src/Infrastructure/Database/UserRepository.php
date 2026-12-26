@@ -227,6 +227,16 @@ final class UserRepository extends DatabaseRepository
         return $stmt->execute([(int) $enabled, $userId]);
     }
 
+    public function updateUserTimeZone(string $userId, string $timeZone): bool
+    {
+        if (!in_array($timeZone, \DateTimeZone::listIdentifiers(), true)) {
+            throw new InvalidArgumentException('Unsupported time zone.');
+        }
+
+        $stmt = $this->connection()->prepare('UPDATE users SET time_zone = ? WHERE id = ?');
+        return $stmt->execute([$timeZone, $userId]);
+    }
+
     /** Whether an account waits for its activation with this token. */
     public function isActivationPending(string $activationToken): bool
     {

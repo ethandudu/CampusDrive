@@ -5,6 +5,7 @@ CREATE TABLE users (
     role ENUM('admin', 'student') NOT NULL DEFAULT 'student',
     language VARCHAR(5) NOT NULL DEFAULT 'fr',
     dyslexic_mode BOOLEAN NOT NULL DEFAULT FALSE,
+    time_zone VARCHAR(64) NOT NULL DEFAULT 'Europe/Paris',
     activation_token VARCHAR(64) UNIQUE DEFAULT NULL, -- SHA-256 of the emailed token
     totp VARCHAR(32) DEFAULT NULL,
     last_login_at TIMESTAMP NULL DEFAULT NULL,

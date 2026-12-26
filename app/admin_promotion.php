@@ -135,7 +135,7 @@ function adminPromotionPageEscape(string $value): string { return htmlspecialcha
                 <ul class="list-group list-group-flush" id="promotion-details">
                     <li class="list-group-item"><?= t('university') ?> : <strong><?= adminPromotionPageEscape(html_entity_decode((string) $promotion['university_name'], ENT_QUOTES, 'UTF-8')) ?></strong></li>
                     <li class="list-group-item"><?= t('status') ?> : <strong><?= adminPromotionPageEscape(t((string) $promotion['status'])) ?></strong></li>
-                    <li class="list-group-item"><?= t('created_at') ?> : <?= adminPromotionPageEscape(date('d/m/Y', strtotime((string) $promotion['created_at']))) ?></li>
+                    <li class="list-group-item"><?= t('created_at') ?> : <?= adminPromotionPageEscape(displayDate((string) $promotion['created_at'], 'd/m/Y')) ?></li>
                     <li class="list-group-item"><?= t('admin_creator') ?> : <?= $promotion['creator_email'] !== null ? adminPromotionPageEscape(html_entity_decode((string) $promotion['creator_email'], ENT_QUOTES, 'UTF-8')) : '—' ?></li>
                     <li class="list-group-item"><?= t('members') ?> : <?= (int) $promotion['member_count'] ?> (<?= t('admin_ambassador_count', ['count' => (int) $promotion['ambassador_count']]) ?>)</li>
                     <li class="list-group-item"><?= t('admin_file_count') ?> : <?= (int) $promotion['file_count'] ?></li>
@@ -201,7 +201,7 @@ function adminPromotionPageEscape(string $value): string { return htmlspecialcha
                         <?php foreach ($pendingRequests as $joinRequest): ?>
                             <li class="list-group-item d-flex justify-content-between">
                                 <span><?= adminPromotionPageEscape(html_entity_decode((string) $joinRequest['email'], ENT_QUOTES, 'UTF-8')) ?></span>
-                                <span class="text-muted small"><?= adminPromotionPageEscape(date('d/m/Y H:i', strtotime((string) $joinRequest['created_at']))) ?></span>
+                                <span class="text-muted small"><?= adminPromotionPageEscape(displayDate((string) $joinRequest['created_at'])) ?></span>
                             </li>
                         <?php endforeach; ?>
                     </ul>
@@ -228,7 +228,7 @@ function adminPromotionPageEscape(string $value): string { return htmlspecialcha
                                     <?php if ($member['activation_token'] !== null): ?><span class="badge bg-warning text-dark ms-1"><?= t('admin_not_activated') ?></span><?php endif; ?>
                                 </td>
                                 <td><span class="badge <?= $isAmbassador ? 'bg-success' : 'bg-secondary' ?>"><?= t('role_' . $member['role']) ?></span></td>
-                                <td><?= adminPromotionPageEscape(date('d/m/Y', strtotime((string) $member['joined_at']))) ?></td>
+                                <td><?= adminPromotionPageEscape(displayDate((string) $member['joined_at'], 'd/m/Y')) ?></td>
                                 <td>
                                     <form method="POST" action="<?= adminPromotionPageEscape($pageUrl) ?>" class="d-inline-flex flex-wrap gap-2">
                                         <input type="hidden" name="csrf_token" value="<?= adminPromotionPageEscape($_SESSION['csrf_token']) ?>"><input type="hidden" name="promotion_id" value="<?= adminPromotionPageEscape($promotionId) ?>"><input type="hidden" name="user_id" value="<?= adminPromotionPageEscape((string) $member['id']) ?>">

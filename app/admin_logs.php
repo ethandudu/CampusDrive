@@ -105,7 +105,7 @@ $hasFilters = $filters['search'] !== '' || $filters['action'] !== '' || $filters
                 <tbody>
                 <?php foreach ($entries as $entry): ?>
                     <tr>
-                        <td class="text-nowrap"><?= adminLogEscape((string) $entry['created_at']) ?></td>
+                        <td class="text-nowrap"><?= adminLogEscape(displayDate((string) $entry['created_at'], 'd/m/Y H:i:s')) ?></td>
                         <td>
                             <?php if ($entry['user_email'] !== null && $entry['user_email'] !== ''): ?>
                                 <?= adminLogEscape(html_entity_decode($entry['user_email'], ENT_QUOTES, 'UTF-8')) ?>

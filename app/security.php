@@ -306,7 +306,7 @@ function securityEscape(string $value): string { return htmlspecialchars($value,
                                         <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
                                             <span>
                                                 <?= securityEscape($passkey['name']) ?>
-                                                <small class="text-muted d-block"><?= t('passkey_added_on', ['date' => date('d/m/Y', (int) strtotime($passkey['created_at']))]) ?><?= $passkey['last_used_at'] !== null ? ', ' . t('passkey_last_used', ['date' => date('d/m/Y', (int) strtotime($passkey['last_used_at']))]) : '' ?></small>
+                                                <small class="text-muted d-block"><?= t('passkey_added_on', ['date' => displayDate($passkey['created_at'], 'd/m/Y')]) ?><?= $passkey['last_used_at'] !== null ? ', ' . t('passkey_last_used', ['date' => displayDate($passkey['last_used_at'], 'd/m/Y')]) : '' ?></small>
                                             </span>
                                             <button type="submit" name="action" value="delete_passkey:<?= securityEscape($passkey['id']) ?>" class="btn btn-outline-danger btn-sm" <?= $isLastMethod ? 'disabled' : $confirm('passkey_delete_confirmation') ?>><?= t('passkey_delete') ?></button>
                                         </li>

@@ -295,7 +295,7 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
                 <div class="card-header bg-white fw-bold"><?= t('admin_promotion_details') ?></div>
                 <ul class="list-group list-group-flush" id="promotion-details">
                     <li class="list-group-item"><?= t('university') ?> : <strong><?= htmlspecialchars(html_entity_decode((string) $promo['university_name'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></strong></li>
-                    <li class="list-group-item"><?= t('created_at') ?> : <?= date('d/m/Y', strtotime((string) $promo['created_at'])) ?></li>
+                    <li class="list-group-item"><?= t('created_at') ?> : <?= displayDate((string) $promo['created_at'], 'd/m/Y') ?></li>
                     <li class="list-group-item"><?= t('members') ?> : <?= (int) $promo['member_count'] ?> (<?= t('admin_ambassador_count', ['count' => (int) $promo['ambassador_count']]) ?>)</li>
                     <li class="list-group-item"><?= t('admin_file_count') ?> : <?= (int) $promo['file_count'] ?></li>
                     <li class="list-group-item"><?= t('promotion_visibility') ?> : <?= t('hub_visibility_' . $promo['visibility']) ?> · <?= t('hub_join_' . $promo['join_policy']) ?></li>
@@ -378,7 +378,7 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
                             <?php foreach ($pendingRequests as $joinRequest): ?>
                                 <tr>
                                     <td><?= htmlspecialchars(html_entity_decode((string) $joinRequest['email'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></td>
-                                    <td><?= date('d/m/Y H:i', strtotime((string) $joinRequest['created_at'])) ?></td>
+                                    <td><?= displayDate((string) $joinRequest['created_at']) ?></td>
                                     <td>
                                         <form method="POST" class="d-inline">
                                             <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
@@ -498,7 +498,7 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
                             <tr>
                                 <td><?= htmlspecialchars(html_entity_decode((string) $memberRow['email'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></td>
                                 <td><span class="badge <?= $memberRow['role'] === MembershipRepository::ROLE_AMBASSADOR ? 'bg-success' : 'bg-secondary' ?>"><?= t('role_' . $memberRow['role']) ?></span></td>
-                                <td data-sort-value="<?= strtotime($memberRow['joined_at']) ?>"><?= date('d/m/Y', strtotime($memberRow['joined_at'])) ?></td>
+                                <td data-sort-value="<?= strtotime($memberRow['joined_at']) ?>"><?= displayDate($memberRow['joined_at'], 'd/m/Y') ?></td>
                                 <td>
                                     <?php if ($memberRow['role'] === MembershipRepository::ROLE_MEMBER && (string) $memberRow['id'] !== (string) $_SESSION['user_id']): ?>
                                         <form method="POST" class="d-inline">
@@ -543,11 +543,11 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
                                     <?php else: ?>
                                         <span class="badge bg-warning text-dark"><?= t('pending') ?></span>
                                         <?php if ($inv['expires_at'] !== null): ?>
-                                            <small class="text-muted d-block"><?= t('invitation_expires_on', ['date' => date('d/m/Y H:i', strtotime($inv['expires_at']))]) ?></small>
+                                            <small class="text-muted d-block"><?= t('invitation_expires_on', ['date' => displayDate($inv['expires_at'])]) ?></small>
                                         <?php endif; ?>
                                     <?php endif; ?>
                                 </td>
-                                <td data-sort-value="<?= strtotime($inv['created_at']) ?>"><?= date('d/m/Y H:i', strtotime($inv['created_at'])) ?></td>
+                                <td data-sort-value="<?= strtotime($inv['created_at']) ?>"><?= displayDate($inv['created_at']) ?></td>
                                 <td>
                                     <form method="POST" class="d-inline">
                                         <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
@@ -674,8 +674,11 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
     // here keeps the page safe even if one was stored as is.
     const escapeStored = value => escapeHtml(decodeHtmlEntities(value));
 
+    // The server sends UTC dates without a time zone ("2026-01-31 12:00:00"), which the browser would read as local time.
+    const parseUtc = value => new Date(`${value.replace(' ', 'T')}Z`);
+    const formatDate = value => parseUtc(value).toLocaleString(locale, {timeZone: <?= json_encode(displayTimeZone()) ?>});
     const timestamp = value => {
-        const time = value ? new Date(value).getTime() : NaN;
+        const time = value ? parseUtc(value).getTime() : NaN;
         return Number.isNaN(time) ? '' : time;
     };
 
@@ -714,7 +717,7 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
                                     </button>
                                 </td>
                                 <td>${Number(folder.file_count) || 0}</td>
-                                <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? new Date(folder.created_at).toLocaleString(locale) : ''}</td>
+                                <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? formatDate(folder.created_at) : ''}</td>
                                 <td>
                                     <button class="btn btn-sm btn-outline-danger" data-action="delete-folder" data-id="${escapeHtml(folder.id)}">${labels.delete}</button>
                                 </td>
@@ -730,7 +733,7 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
                             <tr data-sort-group="1">
                                 <td data-sort-value="${escapeHtml(file.original_name)}">📄 ${escapeHtml(file.original_name)}</td>
                                 <td></td>
-                                <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? new Date(file.created_at).toLocaleString(locale) : ''}</td>
+                                <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? formatDate(file.created_at) : ''}</td>
                                 <td><a href="view.php?id=${escapeHtml(encodeURIComponent(file.id))}" target="_blank" class="btn btn-sm btn-outline-info">${labels.view}</a><button class="btn btn-sm btn-outline-warning" data-action="edit-file" data-id="${escapeHtml(file.id)}" data-name="${escapeHtml(file.original_name)}">${labels.edit}</button><button class="btn btn-sm btn-outline-danger" data-action="delete-file" data-id="${escapeHtml(file.id)}">${labels.delete}</button></td>
                             </tr>
                         `);
