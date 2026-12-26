@@ -222,6 +222,25 @@ services:
     networks:
       - s3_network
 
+  # The wiki (docs/): static files on their own network, without access to the rest. Only started when the
+  # "docs" profile is enabled: COMPOSE_PROFILES=docs in .env.
+  docs:
+    build: ./docs
+    container_name: campusdrive_docs
+    profiles: [docs]
+    ports:
+      - "${HTTP_BIND:-127.0.0.1}:${DOCS_PORT:-8081}:8080"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - docs_network
+
 volumes:
   mariadb_data:
   uploads_data:
@@ -234,6 +253,8 @@ networks:
   campusdrive_network:
     driver: bridge
   scanner_network:
+    driver: bridge
+  docs_network:
     driver: bridge
   # Between the application and the S3 gateway, which checks the access keys.
   s3_network:

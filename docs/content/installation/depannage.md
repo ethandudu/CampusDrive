@@ -1,0 +1,59 @@
+# Dépannage
+
+Commencez toujours par :
+
+```bash
+docker compose ps
+docker compose logs --tail=100 php worker
+```
+
+## Les fichiers restent « en cours d'analyse »
+
+1. Le worker tourne-t-il ? Un redémarrage toutes les heures ou tous les 500 traitements est **normal**.
+2. `clamav` est-il `healthy` ? Le premier démarrage peut prendre plusieurs minutes.
+
+    ```bash
+    docker compose logs --tail=50 clamav
+    ```
+
+3. Que dit la file ?
+
+    ```bash
+    docker compose exec mariadb sh -c 'mariadb -u root -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE" -e "SELECT id, type, status, attempts, run_after, last_error FROM jobs WHERE status <> \"done\" ORDER BY id DESC LIMIT 20"'
+    ```
+
+Un fichier en attente n'est pas perdu : les essais reprennent seuls, de plus en plus espacés, pendant environ 24 heures. Au-delà, il passe à « Analyse impossible » et doit être renvoyé.
+
+## Un envoi trop lourd affiche une erreur du proxy
+
+Une page « 413 Request Entity Too Large » vient du reverse proxy. Augmentez sa limite au-dessus de 10 Mo : CampusDrive refusera le fichier avec un message clair.
+
+## Les envois sont refusés faute de place
+
+La promotion a atteint `PROMOTION_STORAGE_LIMIT_MB`. Un ambassadeur peut supprimer des fichiers, ou vous pouvez augmenter la limite.
+
+## Aucun e-mail n'arrive
+
+Vérifiez les variables `MAIL_*` et les journaux de `php` et `worker`. Les liens de réinitialisation et les alertes de l'antivirus sont envoyés par le worker, le reste par `php`.
+
+Si les liens mènent à la mauvaise adresse, corrigez `APP_BASE_URL`.
+
+## Personne ne peut s'inscrire
+
+L'adresse doit appartenir à un domaine déclaré dans **Gérer les universités**.
+
+## « Access denied » de MariaDB après un changement de mot de passe
+
+Les variables `MYSQL_*` ne servent qu'à la création du volume. Changez aussi le mot de passe dans MariaDB, ou remettez l'ancien dans `.env`.
+
+## Tous les visiteurs ont la même adresse IP dans les journaux
+
+`TRUSTED_PROXIES` ne contient pas l'adresse du proxy vue par le conteneur.
+
+## `AccessDenied` pendant la migration vers S3
+
+La commande a été lancée avec les clés du site. Utilisez celles du worker : voyez [Mise à jour](mise-a-jour.md#migrer-les-anciens-fichiers-vers-s3).
+
+## Le site affiche la page de maintenance
+
+Supprimez `app/.maintenance`.

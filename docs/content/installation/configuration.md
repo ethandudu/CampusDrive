@@ -1,0 +1,70 @@
+# Configuration
+
+La configuration se trouve dans `.env`, à la racine du dépôt. Après une modification, relancez `docker compose up -d`.
+
+Entourez de guillemets simples une valeur qui contient une espace, `#` ou `$`.
+
+## Obligatoire
+
+| Variable | Rôle |
+|---|---|
+| `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` | Base MariaDB. Pris en compte **uniquement à la création** du volume : les changer ensuite ne change pas la base |
+| `MAIL_HOST`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | Envoi des e-mails |
+| `APP_BASE_URL` | Adresse publique, utilisée dans les liens des e-mails. Par défaut `https://campusdrive.fr` : **à changer sur toute autre instance** |
+| `MFA_KEY` | Chiffre les secrets des applications d'authentification |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Identité du site |
+| `S3_WORKER_ACCESS_KEY`, `S3_WORKER_SECRET_KEY` | Identité du worker |
+| `S3_ADMIN_ACCESS_KEY`, `S3_ADMIN_SECRET_KEY` | Identité qui crée les buckets au démarrage |
+
+!!! danger "Conservez une copie de `MFA_KEY`"
+    Gardez-la séparée des sauvegardes de la base. Si elle est perdue ou modifiée, les applications d'authentification ne fonctionnent plus et leurs propriétaires doivent se connecter avec un code de secours.
+
+Les clés S3 ne doivent contenir que des lettres et des chiffres, et les trois identités doivent avoir des valeurs différentes.
+
+## Réseau et sécurité
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `HTTP_BIND` | `127.0.0.1` | Adresse d'écoute des ports publiés. Si le proxy est sur une autre machine, mettez l'IP privée du serveur et filtrez l'accès |
+| `SESSION_COOKIE_SECURE` | selon la requête | `true` en production |
+| `TRUSTED_PROXIES` | aucun | IP ou plages CIDR des proxys, séparées par des virgules |
+| `BEHIND_CLOUDFLARE` | non | `true` si le site passe par Cloudflare |
+| `COMPOSER_NO_DEV` | `0` | `1` en production : pas d'outils de développement |
+
+!!! warning "Docker contourne ufw"
+    Un port publié par Docker n'est pas bloqué par ufw. Ne mettez jamais `HTTP_BIND=0.0.0.0` en comptant sur lui.
+
+    N'indiquez dans `TRUSTED_PROXIES` que des proxys : toute autre machine de la plage pourrait se faire passer pour quelqu'un d'autre.
+
+## Stockage
+
+| Variable | Défaut |
+|---|---|
+| `S3_ENDPOINT` | `http://seaweed-s3:8333`, le SeaweedFS fourni |
+| `S3_REGION` | `us-east-1` |
+| `S3_BUCKET_FILES` | `campusdrive-files` |
+| `S3_BUCKET_QUARANTINE` | `campusdrive-quarantine` |
+| `S3_USE_PATH_STYLE` | `true` |
+| `UPLOAD_DIR` | `/var/www/uploads`, pour les anciens fichiers pas encore migrés vers S3 |
+| `PROMOTION_STORAGE_LIMIT_MB` | aucune limite |
+
+`PROMOTION_STORAGE_LIMIT_MB` fixe l'espace de chaque promotion, en mégaoctets : `1024` pour 1 Go. C'est un nombre entier supérieur à 0 ; toute autre valeur empêche le site de démarrer. Les fichiers validés et en attente comptent. Ceux qui sont encore sur le disque ne comptent qu'après leur migration vers S3.
+
+Si vous fixez une limite inférieure à l'espace déjà utilisé, rien n'est supprimé, mais les nouveaux envois sont refusés.
+
+## Antivirus
+
+| Variable | Défaut |
+|---|---|
+| `CLAMAV_HOST` | `clamav` |
+| `CLAMAV_PORT` | `3310` |
+| `CLAMAV_TIMEOUT` | `45` secondes (de 1 à 300) |
+
+Le protocole de ClamAV n'a ni authentification ni chiffrement : ne publiez jamais son port.
+
+## Wiki
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `COMPOSE_PROFILES` | vide | `docs` pour démarrer aussi [ce wiki](wiki.md) |
+| `DOCS_PORT` | `8081` | Port du wiki |

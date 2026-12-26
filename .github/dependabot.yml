@@ -37,3 +37,20 @@ updates:
       # A new MariaDB series converts the data and cannot be undone: a decision, not a routine update.
       - dependency-name: mariadb
         update-types: [version-update:semver-major, version-update:semver-minor]
+
+  # Wiki: the site generator and the images it is built and served with.
+  - package-ecosystem: pip
+    directory: /docs
+    target-branch: dev
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
+
+  - package-ecosystem: docker
+    directory: /docs
+    target-branch: dev
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
