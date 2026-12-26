@@ -265,7 +265,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['file_action'])) {
 }
 
 $pending_files = $fileRepository->getPromotionPendingFiles($promotionId);
-$promo = $promotionRepository->getPromotionDetails($promotionId);
+$promo = $promotionRepository->getPromotionOverview($promotionId);
 $storageLimit = promotionStorageLimit();
 $invitations = $invitationRepository->getPromotionInvitations($promotionId);
 $members = (new MembershipRepository())->listMembers($promotionId);
@@ -276,6 +276,7 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
 <html lang="<?= locale() ?>">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= t('ambassador_area') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
@@ -284,28 +285,21 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
 <body class="bg-light">
 <?php $headerPage = 'ambassador'; $headerPromotion = $promo; $headerRole = MembershipRepository::ROLE_AMBASSADOR; require 'utils/app_header.php'; ?>
 
-<div class="container">
-    <div class="row">
-        <div class="col-md-4">
+<main class="container">
+    <?php if ($success): ?><div class="alert alert-success"><?= $success ?></div><?php endif; ?>
+    <?php if ($error): ?><div class="alert alert-danger"><?= $error ?></div><?php endif; ?>
+
+    <div class="row g-4">
+        <div class="col-lg-4">
             <div class="card shadow-sm mb-4">
-                <div class="card-header bg-white fw-bold"><?= t('invite_student') ?></div>
-                <div class="card-body">
-                    <?php if ($success): ?>
-                        <div class="alert alert-info py-2"><?= $success ?></div>
-                    <?php endif; ?>
-                    <?php if ($error): ?>
-                        <div class="alert alert-danger py-2"><?= $error ?></div>
-                    <?php endif; ?>
-                    <form method="POST">
-                        <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
-                        <div class="mb-3">
-                            <label class="form-label"><?= t('student_email') ?></label>
-                            <input type="email" class="form-control" name="invite_email" required>
-                        </div>
-                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                        <button type="submit" class="btn btn-success w-100"><?= t('generate_invitation') ?></button>
-                    </form>
-                </div>
+                <div class="card-header bg-white fw-bold"><?= t('admin_promotion_details') ?></div>
+                <ul class="list-group list-group-flush" id="promotion-details">
+                    <li class="list-group-item"><?= t('university') ?> : <strong><?= htmlspecialchars(html_entity_decode((string) $promo['university_name'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></strong></li>
+                    <li class="list-group-item"><?= t('created_at') ?> : <?= date('d/m/Y', strtotime((string) $promo['created_at'])) ?></li>
+                    <li class="list-group-item"><?= t('members') ?> : <?= (int) $promo['member_count'] ?> (<?= t('admin_ambassador_count', ['count' => (int) $promo['ambassador_count']]) ?>)</li>
+                    <li class="list-group-item"><?= t('admin_file_count') ?> : <?= (int) $promo['file_count'] ?></li>
+                    <li class="list-group-item"><?= t('promotion_visibility') ?> : <?= t('hub_visibility_' . $promo['visibility']) ?> · <?= t('hub_join_' . $promo['join_policy']) ?></li>
+                </ul>
             </div>
             <?php if ($storageLimit !== null): ?>
                 <?php $storageUsed = $fileRepository->getPromotionStorageUsed($promotionId); $storagePercent = min(100, (int) floor($storageUsed * 100 / $storageLimit)); ?>
@@ -320,286 +314,159 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
                     </div>
                 </div>
             <?php endif; ?>
-        </div>
-        <div class="col-md-8">
-            <div class="accordion mb-4" id="invitationsAccordion">
-                <div class="accordion-item">
-                    <h2 class="accordion-header">
-                        <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapseInvitations" aria-expanded="false" aria-controls="collapseInvitations">
-                            <?= t('sent_invitations') ?> (<?= count($invitations) ?>)
-                        </button>
-                    </h2>
-                    <div id="collapseInvitations" class="accordion-collapse collapse">
-                        <div class="accordion-body p-0">
-                            <table class="table table-hover mb-0 sortable">
-                                <thead class="table-light">
-                                <tr>
-                                    <th data-sort="text">Email</th>
-                                    <th data-sort="text"><?= t('status') ?></th>
-                                    <th data-sort="date"><?= t('date') ?></th>
-                                    <th><?= t('action') ?></th>
-                                </tr>
-                                </thead>
-                                <tbody>
-                                <?php foreach ($invitations as $inv): ?>
-                                    <tr>
-                                        <td><?= htmlspecialchars($inv['email']) ?></td>
-                                        <td>
-                                            <?php if ($inv['state'] === 'used'): ?>
-                                                <span class="badge bg-secondary"><?= t('invitation_state_used') ?></span>
-                                            <?php elseif ($inv['state'] === 'expired'): ?>
-                                                <span class="badge bg-danger"><?= t('invitation_state_expired') ?></span>
-                                            <?php else: ?>
-                                                <span class="badge bg-warning text-dark"><?= t('pending') ?></span>
-                                                <?php if ($inv['expires_at'] !== null): ?>
-                                                    <small class="text-muted d-block"><?= t('invitation_expires_on', ['date' => date('d/m/Y H:i', strtotime($inv['expires_at']))]) ?></small>
-                                                <?php endif; ?>
-                                            <?php endif; ?>
-                                        </td>
-                                        <td data-sort-value="<?= strtotime($inv['created_at']) ?>"><?= date('d/m/Y H:i', strtotime($inv['created_at'])) ?></td>
-                                        <td>
-                                            <form method="POST" class="d-inline">
-                                                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
-                                                <input type="hidden" name="invitation_id" value="<?= $inv['id'] ?>">
-                                                <?php if ($inv['state'] === 'expired'): ?>
-                                                    <button type="submit" name="invite_email" value="<?= htmlspecialchars($inv['email'], ENT_QUOTES, 'UTF-8') ?>" class="btn btn-sm btn-outline-success"><?= t('invitation_resend') ?></button>
-                                                <?php endif; ?>
-                                                <?php if ($inv['state'] !== 'used'): ?>
-                                                    <button type="submit" name="action" value="delete" class="btn btn-sm btn-danger" onclick="return confirm('<?= t('delete_confirmation') ?>');"><?= t('delete') ?></button>
-                                                <?php endif; ?>
-                                                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                                            </form>
-                                        </td>
-                                    </tr>
-                                <?php endforeach; ?>
-                                <?php if (empty($invitations)): ?>
-                                    <tr><td colspan="4" class="text-center text-muted"><?= t('no_invitations') ?></td></tr>
-                                <?php endif; ?>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
+            <div class="card shadow-sm mb-4">
+                <div class="card-header bg-white fw-bold"><?= t('promotion_privacy') ?></div>
+                <div class="card-body">
+                    <form method="POST" id="privacy">
+                        <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
+                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                        <input type="hidden" name="action" value="update_privacy">
+                        <?php $privacyPromotion = $promo; require 'utils/promotion_privacy_fields.php'; ?>
+                        <button type="submit" class="btn btn-success w-100"><?= t('save') ?></button>
+                    </form>
                 </div>
             </div>
-            <div class="accordion mb-4" id="requestsAccordion">
-                <div class="accordion-item">
-                    <h2 class="accordion-header">
-                        <button class="accordion-button<?= $pendingRequests ? '' : ' collapsed' ?>" type="button" data-bs-toggle="collapse" data-bs-target="#collapseRequests" aria-expanded="<?= $pendingRequests ? 'true' : 'false' ?>" aria-controls="collapseRequests">
-                            <?= t('join_requests') ?> (<?= count($pendingRequests) ?>)
-                        </button>
-                    </h2>
-                    <div id="collapseRequests" class="accordion-collapse collapse<?= $pendingRequests ? ' show' : '' ?>">
-                        <div class="accordion-body p-0">
-                            <?php if (!$pendingRequests): ?>
-                                <p class="text-muted p-3 mb-0"><?= t('no_join_requests') ?></p>
-                            <?php else: ?>
-                                <table class="table table-hover mb-0" id="join-requests">
-                                    <thead class="table-light"><tr>
-                                        <th><?= t('email') ?></th>
-                                        <th><?= t('date') ?></th>
-                                        <th><?= t('action') ?></th>
-                                    </tr></thead>
-                                    <tbody>
-                                    <?php foreach ($pendingRequests as $joinRequest): ?>
-                                        <tr>
-                                            <td><?= htmlspecialchars(html_entity_decode((string) $joinRequest['email'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></td>
-                                            <td><?= date('d/m/Y H:i', strtotime((string) $joinRequest['created_at'])) ?></td>
-                                            <td>
-                                                <form method="POST" class="d-inline">
+            <div class="card shadow-sm mb-4">
+                <div class="card-header bg-white fw-bold"><?= t('announcement') ?></div>
+                <div class="card-body">
+                    <?php
+                    $announcement = $promotionRepository->getAnnouncementDetails($promotionId);
+                    ?>
+
+                    <form method="post">
+                        <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
+                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                        <div class="mb-3">
+                            <label for="announcementText" class="form-label"><?= t('announcement_text') ?></label>
+                            <textarea class="form-control" id="announcementText" name="announcement_text" rows="3"><?= htmlspecialchars(html_entity_decode($announcement['announcement_text'] ?? '', ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></textarea>
+                        </div>
+                        <div class="form-check mb-3">
+                            <input type="hidden" name="announcement_enabled" value="0">
+                            <input class="form-check-input" type="checkbox" id="announcementEnabled" name="announcement_enabled" value="1" <?= !empty($announcement['announcement_enabled']) ? 'checked' : '' ?>>
+                            <label class="form-check-label" for="announcementEnabled"><?= t('announcement_enabled') ?></label>
+                        </div>
+                        <button type="submit" class="btn btn-success w-100"><?= t('save') ?></button>
+                    </form>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-8">
+            <div class="card shadow-sm mb-4">
+                <div class="card-header bg-white fw-bold"><?= t('invite_student') ?></div>
+                <div class="card-body">
+                    <form method="POST" class="row g-2">
+                        <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
+                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                        <div class="col-md-8"><input type="email" class="form-control" name="invite_email" required placeholder="<?= t('student_email') ?>" aria-label="<?= t('student_email') ?>"></div>
+                        <div class="col-md-4"><button type="submit" class="btn btn-success w-100"><?= t('generate_invitation') ?></button></div>
+                    </form>
+                </div>
+            </div>
+            <div class="card shadow-sm mb-4">
+                <div class="card-header bg-white fw-bold"><?= t('join_requests') ?> (<?= count($pendingRequests) ?>)</div>
+                <?php if (!$pendingRequests): ?>
+                    <div class="card-body text-muted"><?= t('no_join_requests') ?></div>
+                <?php else: ?>
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0" id="join-requests">
+                            <thead class="table-light"><tr>
+                                <th><?= t('email') ?></th>
+                                <th><?= t('date') ?></th>
+                                <th><?= t('action') ?></th>
+                            </tr></thead>
+                            <tbody>
+                            <?php foreach ($pendingRequests as $joinRequest): ?>
+                                <tr>
+                                    <td><?= htmlspecialchars(html_entity_decode((string) $joinRequest['email'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></td>
+                                    <td><?= date('d/m/Y H:i', strtotime((string) $joinRequest['created_at'])) ?></td>
+                                    <td>
+                                        <form method="POST" class="d-inline">
+                                            <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                                            <input type="hidden" name="requester_id" value="<?= htmlspecialchars((string) $joinRequest['user_id'], ENT_QUOTES, 'UTF-8') ?>">
+                                            <button type="submit" name="action" value="accept_request" class="btn btn-sm btn-success"><?= t('join_request_accept') ?></button>
+                                        </form>
+                                        <?php $requestModal = 'decline-modal-' . htmlspecialchars((string) $joinRequest['user_id'], ENT_QUOTES, 'UTF-8'); ?>
+                                        <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#<?= $requestModal ?>"><?= t('join_request_decline') ?></button>
+                                        <div class="modal fade text-start" id="<?= $requestModal ?>" tabindex="-1" aria-hidden="true">
+                                            <div class="modal-dialog">
+                                                <form method="POST" class="modal-content">
                                                     <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
                                                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                                                     <input type="hidden" name="requester_id" value="<?= htmlspecialchars((string) $joinRequest['user_id'], ENT_QUOTES, 'UTF-8') ?>">
-                                                    <button type="submit" name="action" value="accept_request" class="btn btn-sm btn-success"><?= t('join_request_accept') ?></button>
-                                                </form>
-                                                <?php $requestModal = 'decline-modal-' . htmlspecialchars((string) $joinRequest['user_id'], ENT_QUOTES, 'UTF-8'); ?>
-                                                <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#<?= $requestModal ?>"><?= t('join_request_decline') ?></button>
-                                                <div class="modal fade text-start" id="<?= $requestModal ?>" tabindex="-1" aria-hidden="true">
-                                                    <div class="modal-dialog">
-                                                        <form method="POST" class="modal-content">
-                                                            <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
-                                                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                                                            <input type="hidden" name="requester_id" value="<?= htmlspecialchars((string) $joinRequest['user_id'], ENT_QUOTES, 'UTF-8') ?>">
-                                                            <input type="hidden" name="action" value="decline_request">
-                                                            <div class="modal-header">
-                                                                <h5 class="modal-title"><?= t('join_request_decline') ?> : <?= htmlspecialchars(html_entity_decode((string) $joinRequest['email'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></h5>
-                                                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= t('close') ?>"></button>
-                                                            </div>
-                                                            <div class="modal-body">
-                                                                <p class="small"><?= t('join_request_decline_confirmation') ?></p>
-                                                                <label class="form-label" for="<?= $requestModal ?>-message"><?= t('join_request_decline_message') ?></label>
-                                                                <textarea class="form-control" id="<?= $requestModal ?>-message" name="decline_message" rows="3" maxlength="1000"></textarea>
-                                                            </div>
-                                                            <div class="modal-footer">
-                                                                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= t('cancel') ?></button>
-                                                                <button type="submit" class="btn btn-danger"><?= t('join_request_decline') ?></button>
-                                                            </div>
-                                                        </form>
+                                                    <input type="hidden" name="action" value="decline_request">
+                                                    <div class="modal-header">
+                                                        <h5 class="modal-title"><?= t('join_request_decline') ?> : <?= htmlspecialchars(html_entity_decode((string) $joinRequest['email'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></h5>
+                                                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= t('close') ?>"></button>
                                                     </div>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    <?php endforeach; ?>
-                                    </tbody>
-                                </table>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div class="accordion mb-4" id="membersAccordion">
-                <div class="accordion-item">
-                    <h2 class="accordion-header">
-                        <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapseMembers" aria-expanded="false" aria-controls="collapseMembers">
-                            <?= t('members') ?> (<?= count($members) ?>)
-                        </button>
-                    </h2>
-                    <div id="collapseMembers" class="accordion-collapse collapse">
-                        <div class="accordion-body p-0">
-                            <table class="table table-hover mb-0 sortable" id="members">
-                                <thead class="table-light">
-                                <tr>
-                                    <th data-sort="text"><?= t('email') ?></th>
-                                    <th data-sort="text"><?= t('promotion_role') ?></th>
-                                    <th data-sort="date"><?= t('joined_on') ?></th>
-                                    <th><?= t('action') ?></th>
+                                                    <div class="modal-body">
+                                                        <p class="small"><?= t('join_request_decline_confirmation') ?></p>
+                                                        <label class="form-label" for="<?= $requestModal ?>-message"><?= t('join_request_decline_message') ?></label>
+                                                        <textarea class="form-control" id="<?= $requestModal ?>-message" name="decline_message" rows="3" maxlength="1000"></textarea>
+                                                    </div>
+                                                    <div class="modal-footer">
+                                                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= t('cancel') ?></button>
+                                                        <button type="submit" class="btn btn-danger"><?= t('join_request_decline') ?></button>
+                                                    </div>
+                                                </form>
+                                            </div>
+                                        </div>
+                                    </td>
                                 </tr>
-                                </thead>
-                                <tbody>
-                                <?php foreach ($members as $memberRow): ?>
-                                    <?php $memberRowId = htmlspecialchars((string) $memberRow['id'], ENT_QUOTES, 'UTF-8'); ?>
-                                    <tr>
-                                        <td><?= htmlspecialchars(html_entity_decode((string) $memberRow['email'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></td>
-                                        <td><span class="badge <?= $memberRow['role'] === MembershipRepository::ROLE_AMBASSADOR ? 'bg-success' : 'bg-secondary' ?>"><?= t('role_' . $memberRow['role']) ?></span></td>
-                                        <td data-sort-value="<?= strtotime($memberRow['joined_at']) ?>"><?= date('d/m/Y', strtotime($memberRow['joined_at'])) ?></td>
-                                        <td>
-                                            <?php if ($memberRow['role'] === MembershipRepository::ROLE_MEMBER && (string) $memberRow['id'] !== (string) $_SESSION['user_id']): ?>
-                                                <form method="POST" class="d-inline">
-                                                    <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
-                                                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                                                    <input type="hidden" name="member_id" value="<?= $memberRowId ?>">
-                                                    <?php if ($memberRow['activation_token'] === null): ?>
-                                                        <button type="submit" name="action" value="appoint_ambassador" class="btn btn-sm btn-outline-success" onclick="return confirm(<?= htmlspecialchars(json_encode(t('appoint_ambassador_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('appoint_ambassador') ?></button>
-                                                    <?php endif; ?>
-                                                    <button type="submit" name="action" value="remove_member" class="btn btn-sm btn-outline-danger" onclick="return confirm(<?= htmlspecialchars(json_encode(t('remove_member_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('remove_member') ?></button>
-                                                </form>
-                                            <?php endif; ?>
-                                        </td>
-                                    </tr>
-                                <?php endforeach; ?>
-                                </tbody>
-                            </table>
-                            <small class="text-muted d-block p-2"><?= t('members_help') ?></small>
-                        </div>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
                     </div>
-                </div>
+                <?php endif; ?>
             </div>
-            <div class="accordion mb-4" id="privacyAccordion">
-                <div class="accordion-item">
-                    <h2 class="accordion-header">
-                        <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapsePrivacy" aria-expanded="false" aria-controls="collapsePrivacy">
-                            <?= t('promotion_privacy') ?>
-                        </button>
-                    </h2>
-                    <div id="collapsePrivacy" class="accordion-collapse collapse">
-                        <div class="accordion-body">
-                            <form method="POST" id="privacy">
-                                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
-                                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                                <input type="hidden" name="action" value="update_privacy">
-                                <?php $privacyPromotion = $promo; require 'utils/promotion_privacy_fields.php'; ?>
-                                <button type="submit" class="btn btn-success"><?= t('save') ?></button>
-                            </form>
-                        </div>
+            <div class="card shadow-sm mb-4" id="pending-files">
+                <div class="card-header bg-white fw-bold"><?= t('files_pending') ?> (<?= count($pending_files) ?>)</div>
+                <?php if (empty($pending_files)): ?>
+                    <div class="card-body text-muted"><?= t('no_files_pending') ?></div>
+                <?php else: ?>
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0 sortable">
+                            <thead class="table-light">
+                            <tr>
+                                <th data-sort="text"><?= t('file') ?></th>
+                                <th data-sort="text"><?= t('author') ?></th>
+                                <th><?= t('action') ?></th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            <?php foreach ($pending_files as $pf): ?>
+                                <tr>
+                                    <td data-sort-value="<?= htmlspecialchars($pf['original_name']) ?>">
+                                        <div class="small text-muted"><?= htmlspecialchars(html_entity_decode($pf['path'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></div>
+                                        <b><?= htmlspecialchars($pf['original_name']) ?></b>
+                                    </td>
+                                    <td><?= htmlspecialchars($pf['uploader_email'] ?? t('deleted_user')) ?></td>
+                                    <td>
+                                        <a href="view.php?id=<?= $pf['id'] ?>" target="_blank" class="btn btn-sm btn-outline-info me-2"><?= t('preview') ?></a>
+                                        <form method="POST" class="d-inline">
+                                            <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="file_id" value="<?= $pf['id'] ?>">
+                                            <button type="submit" name="file_action" value="approve" class="btn btn-sm btn-success"><?= t('approve') ?></button>
+                                            <button type="submit" name="file_action" value="reject" class="btn btn-sm btn-danger"><?= t('reject') ?></button>
+                                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                                        </form>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
                     </div>
-                </div>
+                <?php endif; ?>
             </div>
-            <div class="accordion mt-4" id="pendingFilesAccordion">
-                <div class="accordion-item">
-                    <h2 class="accordion-header">
-                        <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapsePendingFiles" aria-expanded="false" aria-controls="collapsePendingFiles">
-                            <?= t('files_pending') ?> (<?= count($pending_files) ?>)
-                        </button>
-                    </h2>
-                    <div id="collapsePendingFiles" class="accordion-collapse collapse">
-                        <div class="accordion-body p-0">
-                            <?php if (empty($pending_files)): ?>
-                                <p class="text-muted p-3 mb-0"><?= t('no_files_pending') ?></p>
-                            <?php else: ?>
-                                <table class="table table-hover mb-0 sortable">
-                                    <thead class="table-light">
-                                    <tr>
-                                        <th data-sort="text"><?= t('file') ?></th>
-                                        <th data-sort="text"><?= t('author') ?></th>
-                                        <th><?= t('action') ?></th>
-                                    </tr>
-                                    </thead>
-                                    <tbody>
-                                    <?php foreach ($pending_files as $pf): ?>
-                                        <tr>
-                                            <td class="align-middle" data-sort-value="<?= htmlspecialchars($pf['original_name']) ?>">
-                                                <div class="small text-muted"><?= htmlspecialchars(html_entity_decode($pf['path'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></div>
-                                                <b><?= htmlspecialchars($pf['original_name']) ?></b>
-                                            </td>
-                                            <td class="align-middle"><?= htmlspecialchars($pf['uploader_email'] ?? t('deleted_user')) ?></td>
-                                            <td class="align-middle">
-                                                <a href="view.php?id=<?= $pf['id'] ?>" target="_blank" class="btn btn-sm btn-outline-info me-2"><?= t('preview') ?></a>
-                                                <form method="POST" class="d-inline">
-                                                    <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
-                                                    <input type="hidden" name="file_id" value="<?= $pf['id'] ?>">
-                                                    <button type="submit" name="file_action" value="approve" class="btn btn-sm btn-success"><?= t('approve') ?></button>
-                                                    <button type="submit" name="file_action" value="reject" class="btn btn-sm btn-danger"><?= t('reject') ?></button>
-                                                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                                                </form>
-                                            </td>
-                                        </tr>
-                                    <?php endforeach; ?>
-                                    </tbody>
-                                </table>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div class="accordion mt-4" id="announcementAccordion">
-                <div class="accordion-item">
-                    <h2 class="accordion-header">
-                        <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapseAnnouncement" aria-expanded="false" aria-controls="collapseAnnouncement">
-                            <?= t('announcement') ?>
-                        </button>
-                    </h2>
-                    <div id="collapseAnnouncement" class="accordion-collapse collapse">
-                        <div class="accordion-body p-0">
-                            <?php
-                            $announcement = $promotionRepository->getAnnouncementDetails($promotionId);
-                            ?>
-
-                            <form method="post">
-                                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
-                                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                                <div class="mb-3">
-                                    <label for="announcementText" class="form-label"><?= t('announcement_text') ?></label>
-                                    <textarea class="form-control" id="announcementText" name="announcement_text" rows="3"><?= htmlspecialchars(html_entity_decode($announcement['announcement_text'] ?? '', ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></textarea>
-                                </div>
-                                <div class="form-check mb-3">
-                                    <input type="hidden" name="announcement_enabled" value="0">
-                                    <input class="form-check-input" type="checkbox" id="announcementEnabled" name="announcement_enabled" value="1" <?= !empty($announcement['announcement_enabled']) ? 'checked' : '' ?>>
-                                    <label class="form-check-label" for="announcementEnabled"><?= t('announcement_enabled') ?></label>
-                                </div>
-                                <button type="submit" class="btn btn-success"><?= t('save') ?></button>
-                            </form>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div class="card shadow-sm mt-4">
+            <div class="card shadow-sm mb-4">
                 <div class="card-header bg-white fw-bold" id="folderHeader">
                     <div class="d-flex justify-content-between align-items-center">
                         <span><?= t('folders') ?></span>
                         <button class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#createFolderModal"><?= t('create_folder') ?></button>
                     </div>
                 </div>
-                <div class="card-body p-0">
-                    <table class="table table-hover mb-0 sortable" id="folderTable">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 sortable" id="folderTable">
                         <thead class="table-light">
                         <tr>
                             <th data-sort="text"><?= t('name') ?></th>
@@ -613,9 +480,99 @@ $pendingRequests = (new JoinRequestRepository())->listPending($promotionId);
                     </table>
                 </div>
             </div>
+            <div class="card shadow-sm mb-4">
+                <div class="card-header bg-white fw-bold"><?= t('members') ?> (<?= count($members) ?>)</div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 sortable" id="members">
+                        <thead class="table-light">
+                        <tr>
+                            <th data-sort="text"><?= t('email') ?></th>
+                            <th data-sort="text"><?= t('promotion_role') ?></th>
+                            <th data-sort="date"><?= t('joined_on') ?></th>
+                            <th><?= t('action') ?></th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($members as $memberRow): ?>
+                            <?php $memberRowId = htmlspecialchars((string) $memberRow['id'], ENT_QUOTES, 'UTF-8'); ?>
+                            <tr>
+                                <td><?= htmlspecialchars(html_entity_decode((string) $memberRow['email'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></td>
+                                <td><span class="badge <?= $memberRow['role'] === MembershipRepository::ROLE_AMBASSADOR ? 'bg-success' : 'bg-secondary' ?>"><?= t('role_' . $memberRow['role']) ?></span></td>
+                                <td data-sort-value="<?= strtotime($memberRow['joined_at']) ?>"><?= date('d/m/Y', strtotime($memberRow['joined_at'])) ?></td>
+                                <td>
+                                    <?php if ($memberRow['role'] === MembershipRepository::ROLE_MEMBER && (string) $memberRow['id'] !== (string) $_SESSION['user_id']): ?>
+                                        <form method="POST" class="d-inline">
+                                            <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                                            <input type="hidden" name="member_id" value="<?= $memberRowId ?>">
+                                            <?php if ($memberRow['activation_token'] === null): ?>
+                                                <button type="submit" name="action" value="appoint_ambassador" class="btn btn-sm btn-outline-success" onclick="return confirm(<?= htmlspecialchars(json_encode(t('appoint_ambassador_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('appoint_ambassador') ?></button>
+                                            <?php endif; ?>
+                                            <button type="submit" name="action" value="remove_member" class="btn btn-sm btn-outline-danger" onclick="return confirm(<?= htmlspecialchars(json_encode(t('remove_member_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('remove_member') ?></button>
+                                        </form>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="card-footer small text-muted"><?= t('members_help') ?></div>
+            </div>
+            <div class="card shadow-sm mb-4" id="invitations">
+                <div class="card-header bg-white fw-bold"><?= t('sent_invitations') ?> (<?= count($invitations) ?>)</div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0 sortable">
+                        <thead class="table-light">
+                        <tr>
+                            <th data-sort="text">Email</th>
+                            <th data-sort="text"><?= t('status') ?></th>
+                            <th data-sort="date"><?= t('date') ?></th>
+                            <th><?= t('action') ?></th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($invitations as $inv): ?>
+                            <tr>
+                                <td><?= htmlspecialchars($inv['email']) ?></td>
+                                <td>
+                                    <?php if ($inv['state'] === 'used'): ?>
+                                        <span class="badge bg-secondary"><?= t('invitation_state_used') ?></span>
+                                    <?php elseif ($inv['state'] === 'expired'): ?>
+                                        <span class="badge bg-danger"><?= t('invitation_state_expired') ?></span>
+                                    <?php else: ?>
+                                        <span class="badge bg-warning text-dark"><?= t('pending') ?></span>
+                                        <?php if ($inv['expires_at'] !== null): ?>
+                                            <small class="text-muted d-block"><?= t('invitation_expires_on', ['date' => date('d/m/Y H:i', strtotime($inv['expires_at']))]) ?></small>
+                                        <?php endif; ?>
+                                    <?php endif; ?>
+                                </td>
+                                <td data-sort-value="<?= strtotime($inv['created_at']) ?>"><?= date('d/m/Y H:i', strtotime($inv['created_at'])) ?></td>
+                                <td>
+                                    <form method="POST" class="d-inline">
+                                        <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promotionId, ENT_QUOTES, 'UTF-8') ?>">
+                                        <input type="hidden" name="invitation_id" value="<?= $inv['id'] ?>">
+                                        <?php if ($inv['state'] === 'expired'): ?>
+                                            <button type="submit" name="invite_email" value="<?= htmlspecialchars($inv['email'], ENT_QUOTES, 'UTF-8') ?>" class="btn btn-sm btn-outline-success"><?= t('invitation_resend') ?></button>
+                                        <?php endif; ?>
+                                        <?php if ($inv['state'] !== 'used'): ?>
+                                            <button type="submit" name="action" value="delete" class="btn btn-sm btn-danger" onclick="return confirm('<?= t('delete_confirmation') ?>');"><?= t('delete') ?></button>
+                                        <?php endif; ?>
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                                    </form>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        <?php if (empty($invitations)): ?>
+                            <tr><td colspan="4" class="text-center text-muted"><?= t('no_invitations') ?></td></tr>
+                        <?php endif; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
     </div>
-</div>
+</main>
 <div class="modal fade" id="createFolderModal" tabindex="-1" aria-labelledby="createFolderModalLabel" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">

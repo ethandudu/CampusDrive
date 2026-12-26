@@ -933,6 +933,11 @@ final class AdminPagesTest extends TestCase
         [, $page] = $this->request($area);
         $this->assertStringContainsString('id="members"', $page);
         $this->assertStringContainsString($memberEmail, $page);
+        // Same layout as the page of the administrators, whose rights the ambassadors do not have.
+        $this->assertStringContainsString('id="promotion-details"', $page);
+        foreach (['rename', 'delete', 'add_member', 'set_role'] as $reserved) {
+            $this->assertStringNotContainsString('name="action" value="' . $reserved . '"', $page);
+        }
         $this->assertSame(1, substr_count($page, 'value="appoint_ambassador"'), 'only the activated member can be appointed');
         $this->assertSame(2, substr_count($page, 'value="remove_member"'), 'only the two members can be removed');
         $this->assertStringNotContainsString('name="member_id" value="' . $otherAmbassadorId . '"', $page);
