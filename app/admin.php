@@ -70,6 +70,7 @@ if (isset($_POST['reject_promo_id'])) {
 
 $promotions = $promotionRepository->getPendingPromotions();
 $counts = $promotionRepository->getDashboardCounts();
+$emptyPromotions = $promotionRepository->listEmptyPromotions();
 $plain = static fn(?string $value): string => htmlspecialchars(html_entity_decode((string) $value, ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
@@ -101,6 +102,22 @@ $plain = static fn(?string $value): string => htmlspecialchars(html_entity_decod
     <?php endif; ?>
     <?php if (isset($error)): ?>
         <div class="alert alert-danger"><?= htmlspecialchars($error) ?></div>
+    <?php endif; ?>
+
+    <?php if ($emptyPromotions): ?>
+        <div class="alert alert-warning" id="empty-promotions">
+            <h5 class="alert-heading"><?= t('admin_empty_promotions') ?></h5>
+            <p><?= t('admin_empty_promotions_help') ?></p>
+            <ul class="mb-0">
+                <?php foreach ($emptyPromotions as $promo): ?>
+                    <li>
+                        <a class="alert-link" href="admin_promotion.php?id=<?= urlencode((string) $promo['id']) ?>"><?= $plain($promo['name']) ?></a>
+                        (<?= htmlspecialchars((string) $promo['university_name'], ENT_QUOTES, 'UTF-8') ?>) :
+                        <?= t('admin_empty_promotion_deletion', ['date' => displayDate((string) $promo['deletion_date'], 'd/m/Y'), 'files' => (int) $promo['file_count']]) ?>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        </div>
     <?php endif; ?>
 
     <div class="row">

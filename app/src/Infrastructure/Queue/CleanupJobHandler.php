@@ -11,8 +11,8 @@ use PDO;
 
 /**
  * Housekeeping: removes finished jobs, the rows (and leftover quarantine objects) of uploads that were
- * refused as infected or could not be scanned, once users have had time to see the outcome, and the
- * personal data past its retention period (RetentionRepository).
+ * refused as infected or could not be scanned, once users have had time to see the outcome, the personal
+ * data past its retention period and the promotions left without members (RetentionRepository).
  */
 final class CleanupJobHandler implements JobHandler
 {
@@ -24,6 +24,8 @@ final class CleanupJobHandler implements JobHandler
         private readonly ?RetentionRepository $retention = null,
         /** @var (\Closure(array, string): void)|null sends the inactivity warning; null skips the accounts */
         private readonly ?\Closure $warnInactiveAccount = null,
+        /** @var (\Closure(array, string): void)|null sends the empty promotion warning; null skips the promotions */
+        private readonly ?\Closure $warnEmptyPromotion = null,
     ) {
     }
 
@@ -38,6 +40,10 @@ final class CleanupJobHandler implements JobHandler
         $this->retention?->purge();
         if ($this->retention !== null && $this->warnInactiveAccount !== null) {
             $this->retention->purgeInactiveAccounts($this->warnInactiveAccount);
+        }
+        // After the accounts: deleting one can leave a promotion empty.
+        if ($this->retention !== null && $this->warnEmptyPromotion !== null) {
+            $this->retention->purgeEmptyPromotions($this->warnEmptyPromotion);
         }
 
         $stmt = $this->db->prepare(

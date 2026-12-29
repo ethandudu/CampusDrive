@@ -280,15 +280,61 @@ final class PromotionRepository extends DatabaseRepository
         }
     }
 
+    /**
+     * The active promotions without members, first deleted first, with university_name, file_count and
+     * deletion_date (UTC): the worker deletes them from that date on. One the worker has not noted yet (it
+     * looks every few hours) is listed too, as if its time started now.
+     */
+    public function listEmptyPromotions(): array
+    {
+        return $this->connection()->query(
+            "SELECT p.id, p.name, un.name AS university_name,
+                    COALESCE(p.empty_since, NOW()) + INTERVAL " . RetentionRepository::EMPTY_PROMOTION_DAYS . " DAY AS deletion_date,
+                    (SELECT COUNT(*) FROM files f WHERE f.promotion_id = p.id) AS file_count
+             FROM promotions p JOIN universities un ON un.id = p.university_id
+             WHERE p.status = 'active'
+               AND NOT EXISTS (SELECT 1 FROM promotion_members m WHERE m.promotion_id = p.id)
+             ORDER BY deletion_date, p.name"
+        )->fetchAll();
+    }
+
     public function deleteForAdmin(string $promotionId, ?UploadStorage $legacyStorage = null, ?JobQueue $queue = null): void
+    {
+        if (!$this->delete($promotionId, false, $legacyStorage, $queue)) {
+            throw new InvalidArgumentException('admin_record_missing');
+        }
+    }
+
+    /**
+     * Deletes an active promotion left without members for RetentionRepository::EMPTY_PROMOTION_DAYS.
+     *
+     * @return bool false if it no longer meets these conditions, checked again under lock
+     */
+    public function deleteIfStillEmpty(string $promotionId, ?UploadStorage $legacyStorage = null, ?JobQueue $queue = null): bool
+    {
+        return $this->delete($promotionId, true, $legacyStorage, $queue);
+    }
+
+    /** @return bool false if there is no such promotion, or with $onlyExpiredEmpty if it must be kept */
+    private function delete(string $promotionId, bool $onlyExpiredEmpty, ?UploadStorage $legacyStorage, ?JobQueue $queue): bool
     {
         $connection = $this->connection();
         $connection->beginTransaction();
         try {
-            $stmt = $connection->prepare('SELECT id FROM promotions WHERE id = ? FOR UPDATE');
+            // Locking the promotion also blocks new members: their row refers to it.
+            $stmt = $connection->prepare('SELECT id FROM promotions WHERE id = ?' . ($onlyExpiredEmpty
+                ? " AND status = 'active' AND empty_since <= NOW() - INTERVAL " . RetentionRepository::EMPTY_PROMOTION_DAYS . ' DAY' : '')
+                . ' FOR UPDATE');
             $stmt->execute([$promotionId]);
-            if ($stmt->fetchColumn() === false) {
-                throw new InvalidArgumentException('admin_record_missing');
+            $found = $stmt->fetchColumn() !== false;
+            if ($found && $onlyExpiredEmpty) {
+                $stmt = $connection->prepare('SELECT 1 FROM promotion_members WHERE promotion_id = ? LIMIT 1 FOR UPDATE');
+                $stmt->execute([$promotionId]);
+                $found = $stmt->fetchColumn() === false;
+            }
+            if (!$found) {
+                $connection->rollBack();
+                return false;
             }
             $stmt = $connection->prepare('SELECT promotion_id, file_path, storage_backend FROM files WHERE promotion_id = ? FOR UPDATE');
             $stmt->execute([$promotionId]);
@@ -309,6 +355,7 @@ final class PromotionRepository extends DatabaseRepository
             $stmt = $connection->prepare('DELETE FROM promotions WHERE id = ?');
             $stmt->execute([$promotionId]);
             $connection->commit();
+            return true;
         } catch (\Throwable $e) {
             $connection->rollBack();
             throw $e;

@@ -40,6 +40,8 @@ final class LogRepository extends DatabaseRepository
     public const ACTION_PROMOTION_REJECTED = 'promotion_rejected';
     public const ACTION_PROMOTION_RENAMED = 'promotion_renamed';
     public const ACTION_PROMOTION_DELETED = 'promotion_deleted';
+    /** Deleted by the worker, after too long without members. */
+    public const ACTION_PROMOTION_DELETED_EMPTY = 'promotion_deleted_empty';
     public const ACTION_UNIVERSITY_CREATED = 'university_created';
     public const ACTION_UNIVERSITY_UPDATED = 'university_updated';
     public const ACTION_UNIVERSITY_DELETED = 'university_deleted';

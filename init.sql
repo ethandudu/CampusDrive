@@ -37,6 +37,7 @@ CREATE TABLE promotions (
     visibility ENUM('hidden', 'visible') NOT NULL DEFAULT 'hidden',
     join_policy ENUM('open', 'invite', 'request') NOT NULL DEFAULT 'invite',
     join_requests_notified_at TIMESTAMP NULL DEFAULT NULL,
+    empty_since TIMESTAMP NULL DEFAULT NULL,
     announcement_text TEXT DEFAULT NULL,
     announcement_enabled BOOLEAN DEFAULT FALSE,
     created_by UUID DEFAULT NULL,

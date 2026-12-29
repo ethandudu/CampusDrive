@@ -53,6 +53,15 @@ $handlers = [
     new CleanupJobHandler($db, $storage, $queue, retention: new RetentionRepository($db),
         warnInactiveAccount: static function (array $account, string $deletionDate): void {
             sendUserEmail($account, 'inactive_account_warning', ['date' => $deletionDate, 'link' => rtrim(APP_BASE_URL, '/') . '/login.php']);
+        },
+        warnEmptyPromotion: static function (array $promotion, string $deletionDate) use ($db): void {
+            foreach ((new UserRepository($db))->adminAccounts() as $admin) {
+                sendUserEmail($admin, 'promotion_empty_warning', [
+                    'promotion' => html_entity_decode((string) $promotion['name'], ENT_QUOTES, 'UTF-8'),
+                    'date' => $deletionDate,
+                    'link' => rtrim(APP_BASE_URL, '/') . '/admin_promotion.php?id=' . urlencode((string) $promotion['id']),
+                ]);
+            }
         }),
 ];
 

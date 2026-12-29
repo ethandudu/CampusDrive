@@ -119,7 +119,8 @@ final class MembershipRepository extends DatabaseRepository
 
     /**
      * Adds a user to a promotion. A user who already belongs to it keeps their role. A request of theirs to
-     * join it, still waiting, is closed as approved: they are in, whichever way they came.
+     * join it, still waiting, is closed as approved: they are in, whichever way they came. A promotion that
+     * was empty no longer is: its deletion (RetentionRepository) is called off.
      *
      * @return bool true if the user was added, false if they already belonged to the promotion
      * @throws InvalidArgumentException 'invalid_membership_role'
@@ -136,6 +137,12 @@ final class MembershipRepository extends DatabaseRepository
             "UPDATE join_requests SET status = 'approved', decided_at = CURRENT_TIMESTAMP
              WHERE promotion_id = ? AND user_id = ? AND status = 'pending'"
         )->execute([$promotionId, $userId]);
+        // Read first: an update on every arrival could deadlock two people joining at the same time.
+        $empty = $this->connection()->prepare('SELECT 1 FROM promotions WHERE id = ? AND empty_since IS NOT NULL');
+        $empty->execute([$promotionId]);
+        if ($empty->fetchColumn() !== false) {
+            $this->connection()->prepare('UPDATE promotions SET empty_since = NULL WHERE id = ?')->execute([$promotionId]);
+        }
         return true;
     }
 

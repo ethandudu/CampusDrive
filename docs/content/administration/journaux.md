@@ -37,6 +37,7 @@ La page **Journaux** affiche 50 entrées par page, de la plus récente à la plu
 | Action | Signification |
 |---|---|
 | `promotion_approved`, `promotion_rejected`, `promotion_renamed`, `promotion_deleted` | Décision d'un administrateur |
+| `promotion_deleted_empty` | Promotion supprimée automatiquement, après 30 jours sans membres |
 | `promotion_privacy_changed` | Description, visibilité ou adhésion enregistrée |
 | `membership_added`, `membership_removed`, `membership_role_changed` | Arrivée, départ ou changement de rôle. Les détails indiquent la promotion et le compte concerné |
 | `join_request_sent`, `join_request_cancelled`, `join_request_declined` | Demande d'adhésion. Une acceptation apparaît comme `membership_added` |

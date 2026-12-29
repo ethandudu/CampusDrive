@@ -26,6 +26,9 @@ La page d'une promotion permet de la renommer, de régler sa visibilité, d'ajou
 !!! warning "Une promotion peut perdre son dernier ambassadeur"
     C'est le cas si son compte est [supprimé pour inactivité](donnees.md). Nommez alors un autre ambassadeur depuis la page de la promotion.
 
+!!! warning "Une promotion sans membres est supprimée après 30 jours"
+    Les administrateurs reçoivent un e-mail, et l'accueil de l'administration affiche la date de suppression. Pour garder la promotion et ses fichiers, ajoutez-lui un membre : une invitation non acceptée ne suffit pas. Les demandes d'ouverture ne sont pas concernées.
+
 La page de la promotion affiche aussi l'espace utilisé. La limite est la même pour toutes les promotions et se règle [dans la configuration](../installation/configuration.md#stockage), pas sur le site.
 
 !!! danger "Supprimer une promotion"

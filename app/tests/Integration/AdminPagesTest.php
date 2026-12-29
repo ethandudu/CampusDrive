@@ -1985,6 +1985,29 @@ final class AdminPagesTest extends TestCase
         $this->assertStringContainsString($requesterEmail, $page);
     }
 
+    public function testDashboardWarnsAboutPromotionsWithoutMembers(): void
+    {
+        [$adminId, $adminEmail] = $this->createUser('admin');
+        $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id, empty_since) VALUES (?, 'Empty &amp; alone', 'active', ?, '2026-01-10 12:00:00')")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
+
+        $this->login($adminEmail);
+        [, $page] = $this->request('admin.php');
+        $this->assertStringContainsString('id="empty-promotions"', $page);
+        $this->assertStringContainsString('admin_promotion.php?id=' . $this->promotionId . '">Empty &amp; alone</a>', $page);
+        $this->assertStringContainsString('09/02/2026', $page, '30 days later');
+
+        // Just emptied: shown at once, before the worker notes it.
+        $this->db->prepare('UPDATE promotions SET empty_since = NULL WHERE id = ?')->execute([$this->promotionId]);
+        [, $page] = $this->request('admin.php');
+        $this->assertStringContainsString('admin_promotion.php?id=' . $this->promotionId . '">Empty &amp; alone</a>', $page);
+
+        $this->db->prepare("INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, 'member')")->execute([$this->promotionId, $adminId]);
+        [, $page] = $this->request('admin.php');
+        $this->assertStringNotContainsString('Empty &amp; alone', $page);
+    }
+
     public function testAmbassadorsAndAdminsSetThePromotionPrivacy(): void
     {
         [$ambassadorId, $ambassadorEmail] = $this->createUser('student');

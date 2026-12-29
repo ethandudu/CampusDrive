@@ -23,6 +23,9 @@ final class RetentionRepository extends DatabaseRepository
     /** An account that never activated its address is deleted this long after its creation, without warning. */
     public const UNACTIVATED_ACCOUNT_DAYS = 30;
     private const ACCOUNT_BATCH = 200;
+    /** An active promotion without members for this long is deleted, with its files. */
+    public const EMPTY_PROMOTION_DAYS = 30;
+    private const PROMOTION_BATCH = 50;
 
     /** @return array{logs: int, invitations: int, join_requests: int, rate_limits: int, remember_tokens: int, login_codes: int} the rows deleted */
     public function purge(): array
@@ -90,6 +93,57 @@ final class RetentionRepository extends DatabaseRepository
             if ($users->deleteInactiveAccount((string) $userId)) {
                 $logs->log('account_deleted_inactive', true, null, $email !== null ? html_entity_decode((string) $email, ENT_QUOTES, 'UTF-8') : null);
                 $deleted++;
+            }
+        }
+        return ['warned' => $warned, 'deleted' => $deleted];
+    }
+
+    /**
+     * Notes the active promotions that have no members left, with a warning for each, then deletes those
+     * noted EMPTY_PROMOTION_DAYS ago. The time counts from the run that found the promotion empty, so the
+     * administrators always have it to add a member, which calls the deletion off.
+     *
+     * @param callable(array{id: string, name: string} $promotion, string $deletionDate): void $warn sends the warning
+     * @return array{warned: int, deleted: int}
+     */
+    public function purgeEmptyPromotions(callable $warn): array
+    {
+        $connection = $this->connection();
+        $hasMembers = 'EXISTS (SELECT 1 FROM promotion_members m WHERE m.promotion_id = promotions.id)';
+        $connection->exec("UPDATE promotions SET empty_since = NULL WHERE empty_since IS NOT NULL AND $hasMembers");
+
+        $candidates = $connection->query(
+            "SELECT id, name FROM promotions WHERE status = 'active' AND empty_since IS NULL AND NOT $hasMembers LIMIT " . self::PROMOTION_BATCH
+        )->fetchAll();
+        // Mark before sending, as for the accounts: a second worker never sends the same warning twice.
+        $claim = $connection->prepare("UPDATE promotions SET empty_since = CURRENT_TIMESTAMP WHERE id = ? AND empty_since IS NULL AND NOT $hasMembers");
+        $warned = 0;
+        foreach ($candidates as $promotion) {
+            $claim->execute([$promotion['id']]);
+            if ($claim->rowCount() === 1) {
+                $warn($promotion, date('Y-m-d', time() + self::EMPTY_PROMOTION_DAYS * 86400));
+                $warned++;
+            }
+        }
+
+        $expired = $connection->query(
+            "SELECT id, name FROM promotions
+             WHERE status = 'active' AND empty_since <= NOW() - INTERVAL " . self::EMPTY_PROMOTION_DAYS . " DAY AND NOT $hasMembers
+             ORDER BY empty_since LIMIT " . self::PROMOTION_BATCH
+        )->fetchAll();
+        $promotions = new PromotionRepository($connection);
+        $logs = new LogRepository($connection);
+        $deleted = 0;
+        foreach ($expired as $promotion) {
+            try {
+                if ($promotions->deleteIfStillEmpty((string) $promotion['id'])) {
+                    $logs->logChange(LogRepository::ACTION_PROMOTION_DELETED_EMPTY, null,
+                        ['promotion' => $promotion['name'] . ' (' . $promotion['id'] . ')']);
+                    $deleted++;
+                }
+            } catch (\Throwable $e) {
+                // Tried again at the next run; the others must not wait for it.
+                error_log('Empty promotion ' . $promotion['id'] . ' not deleted: ' . $e->getMessage());
             }
         }
         return ['warned' => $warned, 'deleted' => $deleted];

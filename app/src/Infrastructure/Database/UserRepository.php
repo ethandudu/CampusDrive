@@ -189,6 +189,18 @@ final class UserRepository extends DatabaseRepository
         return $stmt->fetch() ?: null;
     }
 
+    /**
+     * The administrators' accounts: what it takes to write to them.
+     *
+     * @return list<array{id: string, email: string, language: string}>
+     */
+    public function adminAccounts(): array
+    {
+        return $this->connection()->query(
+            "SELECT id, email, language FROM users WHERE role = 'admin' AND activation_token IS NULL ORDER BY email"
+        )->fetchAll();
+    }
+
     /** Records a successful sign-in: the account's inactivity counts from now, and any warning is void. */
     public function recordLogin(string $userId): void
     {

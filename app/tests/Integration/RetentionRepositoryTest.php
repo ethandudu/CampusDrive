@@ -110,6 +110,79 @@ final class RetentionRepositoryTest extends TestCase
         }
     }
 
+    /** An active promotion without members, noted as empty at $emptySince (SQL expression). */
+    private function emptyPromotion(string $emptySince, string $status = 'active'): string
+    {
+        $id = (string) $this->pdo->query('SELECT UUID()')->fetchColumn();
+        $this->pdo->prepare("INSERT INTO promotions (id, name, status, university_id, empty_since) VALUES (?, 'Droit &amp; Eco', ?, ?, $emptySince)")
+            ->execute([$id, $status, TestUniversity::forDomain($this->pdo)]);
+        $this->cleanup[] = "DELETE FROM promotions WHERE id = '$id'";
+        return $id;
+    }
+
+    public function testEmptyPromotionsAreWarnedAboutThenDeletedUnlessSomeoneJoins(): void
+    {
+        [$userId] = $this->account('joiner', 'NOW()');
+        $promotions = [
+            'new' => $this->emptyPromotion('NULL'),
+            'waiting' => $this->emptyPromotion('NOW() - INTERVAL 29 DAY'),
+            'expired' => $this->emptyPromotion('NOW() - INTERVAL 31 DAY'),
+            'joined' => $this->emptyPromotion('NOW() - INTERVAL 31 DAY'),
+            'request' => $this->emptyPromotion('NULL', 'pending'),
+        ];
+        // Added without addMember(), which would clear the date itself.
+        $this->pdo->prepare('INSERT INTO promotion_members (promotion_id, user_id) VALUES (?, ?)')->execute([$promotions['joined'], $userId]);
+        $storedName = 'file_' . bin2hex(random_bytes(16)) . '.pdf';
+        $this->pdo->prepare("INSERT INTO files (promotion_id, original_name, file_path, file_type, storage_backend) VALUES (?, 'a.pdf', ?, 'application/pdf', 's3')")
+            ->execute([$promotions['expired'], $storedName]);
+        $this->cleanup[] = "DELETE FROM jobs WHERE payload LIKE '%{$promotions['expired']}%'";
+
+        $sent = [];
+        $warn = function (array $promotion, string $date) use (&$sent): void {
+            $sent[(string) $promotion['id']][] = $date;
+        };
+        $retention = new RetentionRepository($this->pdo);
+        $retention->purgeEmptyPromotions($warn);
+        $retention->purgeEmptyPromotions($warn);
+
+        $row = $this->pdo->prepare('SELECT empty_since IS NOT NULL FROM promotions WHERE id = ?');
+        $state = [];
+        foreach ($promotions as $name => $id) {
+            $row->execute([$id]);
+            $empty = $row->fetchColumn();
+            $state[$name] = $empty === false ? 'deleted' : ((int) $empty === 1 ? 'empty' : 'kept');
+        }
+        $this->assertSame(['new' => 'empty', 'waiting' => 'empty', 'expired' => 'deleted', 'joined' => 'kept', 'request' => 'kept'], $state);
+        $this->assertSame([$promotions['new'] => [date('Y-m-d', time() + 30 * 86400)]], array_intersect_key($sent, array_flip($promotions)),
+            'one warning, only for the promotion newly found empty');
+
+        $count = $this->pdo->prepare("SELECT COUNT(*) FROM jobs WHERE type = 'delete_object' AND payload LIKE ?");
+        $count->execute(['%' . $storedName . '%']);
+        $this->assertSame(2, (int) $count->fetchColumn(), 'the stored file is removed from both areas');
+        $log = $this->pdo->prepare("SELECT details FROM logs WHERE action = 'promotion_deleted_empty' AND details LIKE ?");
+        $log->execute(['%' . $promotions['expired'] . '%']);
+        $this->assertSame(['promotion: Droit & Eco (' . $promotions['expired'] . ')'], $log->fetchAll(PDO::FETCH_COLUMN));
+
+        // Someone joins: the deletion is called off at once.
+        (new \CampusDrive\Infrastructure\Database\MembershipRepository($this->pdo))->addMember($promotions['waiting'], $userId);
+        $row->execute([$promotions['waiting']]);
+        $this->assertSame(0, (int) $row->fetchColumn());
+    }
+
+    public function testAPromotionIsOnlyDeletedIfStillEmptyAndPastTheDelay(): void
+    {
+        [$userId] = $this->account('late', 'NOW()');
+        $joined = $this->emptyPromotion('NOW() - INTERVAL 31 DAY');
+        $this->pdo->prepare('INSERT INTO promotion_members (promotion_id, user_id) VALUES (?, ?)')->execute([$joined, $userId]);
+        $repository = new \CampusDrive\Infrastructure\Database\PromotionRepository($this->pdo);
+
+        $this->assertFalse($repository->deleteIfStillEmpty($joined));
+        $this->assertFalse($repository->deleteIfStillEmpty($this->emptyPromotion('NOW() - INTERVAL 29 DAY')));
+        $this->assertFalse($repository->deleteIfStillEmpty($this->emptyPromotion('NULL')));
+        $this->assertNotNull($repository->getPromotionDetails($joined));
+        $this->assertTrue($repository->deleteIfStillEmpty($this->emptyPromotion('NOW() - INTERVAL 31 DAY')));
+    }
+
     /** An account whose last activity, warning and activation are set as given (SQL expressions). */
     private function account(string $name, string $lastLogin, string $warned = 'NULL', string $role = 'student', bool $activated = true, string $created = 'NOW() - INTERVAL 3 YEAR'): array
     {
