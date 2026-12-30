@@ -17,6 +17,7 @@ nav = [
     { "Guide de l'ambassadeur" = "utilisateurs/ambassadeur.md" },
     { "Qui voit quoi" = "utilisateurs/confidentialite.md" },
     { "Questions fréquentes" = "utilisateurs/questions.md" },
+    { "Nouveautés" = "utilisateurs/nouveautes.md" },
   ] },
   { "Administrer" = [
     { "Guide de l'administrateur" = "administration/index.md" },
