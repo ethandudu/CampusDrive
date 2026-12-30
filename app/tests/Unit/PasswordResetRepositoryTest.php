@@ -21,7 +21,7 @@ final class PasswordResetRepositoryTest extends TestCase
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         ]);
-        $this->pdo->exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, password TEXT)');
+        $this->pdo->exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, password TEXT, activation_token TEXT)');
         $this->pdo->exec(
             'CREATE TABLE password_reset_tokens (
                 token_hash TEXT PRIMARY KEY,
@@ -30,7 +30,7 @@ final class PasswordResetRepositoryTest extends TestCase
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )'
         );
-        $this->pdo->exec("INSERT INTO users (id, email, password) VALUES ('user-1', 'user@example.com', 'old-hash')");
+        $this->pdo->exec("INSERT INTO users (id, email, password, activation_token) VALUES ('user-1', 'user@example.com', 'old-hash', 'pending')");
         $this->users = new UserRepository($this->pdo);
     }
 
@@ -58,6 +58,7 @@ final class PasswordResetRepositoryTest extends TestCase
 
         $storedPassword = $this->pdo->query("SELECT password FROM users WHERE id = 'user-1'")->fetchColumn();
         $this->assertTrue(password_verify('NewSecret123!', $storedPassword));
+        $this->assertNull($this->pdo->query("SELECT activation_token FROM users WHERE id = 'user-1'")->fetchColumn());
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM password_reset_tokens')->fetchColumn());
     }
 

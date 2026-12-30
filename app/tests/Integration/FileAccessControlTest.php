@@ -8,6 +8,7 @@ use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use PDO;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestUniversity;
 
 /**
  * An ambassador acts with the promotion id from their session: every approve / reject / delete
@@ -36,14 +37,15 @@ final class FileAccessControlTest extends TestCase
         $this->users = new UserRepository($this->pdo);
         $this->promotions = new PromotionRepository($this->pdo);
         $this->files = new FileRepository($this->pdo);
+        TestUniversity::forDomain($this->pdo);
     }
 
     /** @return array{0: string, 1: string} [promotion id, uploader user id] */
     private function createPromotionWithUploader(string $name): array
     {
         $email = 'acl_' . bin2hex(random_bytes(4)) . '@example.com';
-        $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'ambassador');
-        $this->users->activateUser($created[1]);
+        $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT));
+        $this->users->activateUser($created['activation_token'], 'Secret123!');
         $user = $this->users->loginUser($email, 'Secret123!');
         $_SESSION['user_id'] = $user[0]['id'];
 
@@ -140,6 +142,41 @@ final class FileAccessControlTest extends TestCase
 
         $this->assertSame('approved', $this->fileStatus($toApprove));
         $this->assertNull($this->fileStatus($toReject));
+    }
+
+    /** These lists go to every member as JSON; only the ambassadors' approval list names the uploader. */
+    public function testFileListsDoNotRevealTheUploader(): void
+    {
+        [$promotion, $user] = $this->createPromotionWithUploader('ACL A');
+        $folder = $this->files->createFolder($promotion, null, 'Folder');
+        foreach ([$this->createFile($promotion, $user), $this->createFile($promotion, $user, $folder)] as $file) {
+            $this->files->approvePromotionFile($promotion, $file);
+        }
+
+        $lists = [
+            'root' => $this->files->getPromotionFolderFiles(null, $promotion)['files'],
+            'folder' => $this->files->getPromotionFolderFiles($folder, $promotion)['files'],
+            'search' => $this->files->searchFiles('acl_', $promotion),
+        ];
+        foreach ($lists as $name => $files) {
+            $this->assertNotEmpty($files, $name);
+            $this->assertStringNotContainsString('@example.com', (string) json_encode($files), $name);
+            $this->assertStringNotContainsString($user, (string) json_encode($files), $name);
+        }
+    }
+
+    public function testSearchFindsNamesWithSpecialCharacters(): void
+    {
+        [$promotion, $user] = $this->createPromotionWithUploader('ACL A');
+        $file = $this->createFile($promotion, $user);
+        $this->files->approvePromotionFile($promotion, $file);
+        $this->assertTrue($this->promotions->renamePromotionFile($file, $promotion, "L'examen R&D.pdf"));
+        $folder = $this->files->createFolder($promotion, null, "L'examen R&D");
+
+        foreach (["l'examen", 'R&D', " L'examen R&D "] as $term) {
+            $this->assertSame([$file], array_column($this->files->searchFiles($term, $promotion), 'id'), $term);
+            $this->assertSame([$folder], array_column($this->files->searchFolders($term, $promotion), 'id'), $term);
+        }
     }
 
     public function testCanDeleteOwnFolderContainingFilesAndSubfolders(): void

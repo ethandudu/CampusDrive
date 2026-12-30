@@ -9,7 +9,8 @@ RUN apt-get update && apt-get install -y \
     && docker-php-ext-configure gd --with-freetype --with-jpeg \
     && docker-php-ext-install pdo pdo_mysql zip gd
 
-RUN a2enmod rewrite
+# headers: the security headers of app/.htaccess
+RUN a2enmod rewrite headers
 
 RUN echo "file_uploads = On\n" \
          "memory_limit = 256M\n" \
@@ -17,6 +18,17 @@ RUN echo "file_uploads = On\n" \
          "post_max_size = 10M\n" \
          "max_execution_time = 300\n" \
          > /usr/local/etc/php/conf.d/uploads.ini
+
+# Never show PHP errors to visitors: they go to the container logs, without the arguments of the calls
+# (passwords, tokens). error_log is left unset on purpose: Apache and the CLI then both write to stderr.
+RUN printf '%s\n' \
+         "display_errors = Off" \
+         "display_startup_errors = Off" \
+         "log_errors = On" \
+         "error_reporting = E_ALL" \
+         "expose_php = Off" \
+         "zend.exception_ignore_args = On" \
+         > /usr/local/etc/php/conf.d/errors.ini
 
 RUN chown -R www-data:www-data /var/www/html
 

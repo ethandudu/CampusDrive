@@ -1,16 +1,19 @@
 <?php
-use CampusDrive\Infrastructure\Database\PromotionRepository;
+use CampusDrive\Infrastructure\Database\LogRepository;
+use CampusDrive\Infrastructure\Database\MembershipRepository;
+use CampusDrive\Infrastructure\Database\RememberTokenRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Security\PasswordPolicy;
 
 require_once 'utils/db.php';
 
 $userRepository = new UserRepository();
-$promotionRepository = new PromotionRepository();
 require_once 'utils/session.php';
+require_once 'utils/access.php';
 require_once 'utils/i18n.php';
+require_once 'utils/input.php';
 require_once 'utils/mail.php';
-require_once 'utils/emailTemplates/password_changed.php';
+require_once 'utils/emails.php';
 
 if (!isset($_SESSION['user_id'])) { header('Location: login.php'); exit; }
 if (empty($_SESSION['csrf_token'])) {
@@ -25,10 +28,9 @@ if (isset($_GET['error'])) {
         $error = t('generic_error');
     }
 } elseif (isset($_GET['success'])) {
-    if ($_GET['success'] === 'promo_created') {
-        $success = t('promotion_request_success');
-    } elseif ($_GET['success'] === 'language_updated') {
-        $success = t('language_updated');
+    // Only known keys reach t(): the translations may contain trusted HTML.
+    if (in_array($_GET['success'], ['language_updated', 'display_updated', 'time_zone_updated', 'promotion_left', 'ambassador_stepped_down'], true)) {
+        $success = t($_GET['success']);
     }
 }
 
@@ -43,13 +45,35 @@ $user = $userRepository->getUserDetails($_SESSION['user_id']);
 
 // Handle language update
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'update_language') {
-    $language = $_POST['language'] ?? '';
+    $language = inputString($_POST, 'language');
     if (!array_key_exists($language, SUPPORTED_LOCALES)) {
         $error = t('invalid_language');
     } else {
         $userRepository->updateUserLanguage((string) $user['id'], $language);
         $_SESSION['locale'] = $language;
         header('Location: settings.php?success=language_updated');
+        exit;
+    }
+}
+
+// Handle display update
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'update_display') {
+    $dyslexicMode = inputString($_POST, 'dyslexic_mode') === '1';
+    $userRepository->updateUserDyslexicMode((string) $user['id'], $dyslexicMode);
+    $_SESSION['dyslexic_mode'] = $dyslexicMode;
+    header('Location: settings.php?success=display_updated');
+    exit;
+}
+
+// Handle time zone update
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'update_time_zone') {
+    $timeZone = inputString($_POST, 'time_zone');
+    if (!in_array($timeZone, DateTimeZone::listIdentifiers(), true)) {
+        $error = t('invalid_time_zone');
+    } else {
+        $userRepository->updateUserTimeZone((string) $user['id'], $timeZone);
+        $_SESSION['time_zone'] = $timeZone;
+        header('Location: settings.php?success=time_zone_updated');
         exit;
     }
 }
@@ -61,12 +85,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delet
     if (!is_string($current_password) || !$userRepository->verifyPassword((string) $user['id'], $current_password)) {
         recordFailedReauthentication();
         $error = t('current_password_incorrect');
-    } elseif ($userRepository->deleteUser((string) $user['id'])) {
-        destroySession();
-        header('Location: index.php');
-        exit;
     } else {
-        $error = t('account_deletion_error');
+        try {
+            if ($userRepository->deleteAccount((string) $user['id'])) {
+                (new LogRepository())->log(LogRepository::ACTION_ACCOUNT_DELETED, true, null, html_entity_decode((string) $user['email'], ENT_QUOTES, 'UTF-8'));
+                destroySession();
+                header('Location: index.php');
+                exit;
+            }
+            $error = t('account_deletion_error');
+        } catch (InvalidArgumentException) {
+            // The last ambassador of an active promotion: deleteAccount() refuses before deleting anything.
+            $error = t('account_last_ambassador');
+        }
     }
 }
 
@@ -87,10 +118,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
         $error = t('current_password_incorrect');
     } else {
         // The new hash invalidates every other session of this user; keep only the current device signed in.
-        startAuthenticatedSession($userRepository->getSessionState((string) $_SESSION['user_id']));
+        $state = $userRepository->getSessionState((string) $_SESSION['user_id']);
+        startAuthenticatedSession($state);
+        (new RememberTokenRepository())->keepOnly($state, rememberToken() ?? '');
 
-        $passwordChangedEmail = passwordChangedEmailTemplate();
-        (new Mailer())->sendMail($user['email'], $passwordChangedEmail['subject'], $passwordChangedEmail['body']);
+        (new LogRepository())->log(LogRepository::ACTION_PASSWORD_CHANGED, true, (string) $_SESSION['user_id']);
+        sendUserEmail($user, 'password_changed');
 
         $success = t('password_change_success');
     }
@@ -105,30 +138,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'revok
         $error = t('current_password_incorrect');
     } else {
         // Other sessions are bound to the previous hash; only this one is reopened with the new hash.
-        startAuthenticatedSession($userRepository->getSessionState((string) $_SESSION['user_id']));
+        $state = $userRepository->getSessionState((string) $_SESSION['user_id']);
+        startAuthenticatedSession($state);
+        (new RememberTokenRepository())->keepOnly($state, rememberToken() ?? '');
+        (new LogRepository())->log(LogRepository::ACTION_SESSIONS_REVOKED, true, (string) $_SESSION['user_id']);
         $success = t('sessions_revoked');
     }
 }
 
-// Handle promotion request
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'request_promo') {
-    if ($user['promotion_id']) {
-        $error = t('promotion_already_assigned');
-    } else {
-        $promo_name = trim($_POST['promo_name']);
-        try {
-            $new_promo_id = $promotionRepository->createPromotion($promo_name);
-            $promotionRepository->attachUserToPromotion($user['id'], $new_promo_id);
-
-            $_SESSION['promotion_id'] = $new_promo_id;
-            $success = t('promotion_request_success');
-            header("Location: settings.php?success=promo_created");
-            exit;
-        } catch (\Exception $e) {
-            $error = t('promotion_request_error');
+// Leave a promotion, or only its ambassador role. The last ambassador of a promotion can do neither.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? null, ['leave_promotion', 'step_down'], true)) {
+    $promotionId = is_string($_POST['promotion_id'] ?? null) ? $_POST['promotion_id'] : '';
+    $memberships = new MembershipRepository();
+    try {
+        if ($_POST['action'] === 'leave_promotion') {
+            $memberships->removeMember($promotionId, (string) $user['id']);
+            (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_REMOVED, (string) $user['id'], $promotionId, (string) $user['id']);
+            // Without any promotion left, the hub is the user's page: join or request one there.
+            header('Location: ' . ($memberships->listForUser((string) $user['id']) ? 'settings.php?success=promotion_left' : 'discover.php?success=promotion_left'));
+        } else {
+            if ($memberships->getRole($promotionId, (string) $user['id']) !== MembershipRepository::ROLE_AMBASSADOR) {
+                throw new InvalidArgumentException('membership_missing');
+            }
+            $memberships->setRole($promotionId, (string) $user['id'], MembershipRepository::ROLE_MEMBER);
+            (new LogRepository())->logMembership(LogRepository::ACTION_MEMBERSHIP_ROLE_CHANGED, (string) $user['id'], $promotionId, (string) $user['id'], MembershipRepository::ROLE_MEMBER);
+            header('Location: settings.php?success=ambassador_stepped_down');
         }
+        exit;
+    } catch (InvalidArgumentException $e) {
+        $error = t($e->getMessage() === 'last_ambassador' ? 'leave_last_ambassador' : 'generic_error');
     }
 }
+
+$myPromotions = (new MembershipRepository())->listForUser((string) $user['id']);
+$lastAmbassadorOf = (new MembershipRepository())->promotionsWhereLastAmbassador((string) $user['id']);
 ?>
 <!DOCTYPE html>
 <html lang="<?= locale() ?>">
@@ -137,25 +180,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     <title><?= t('settings') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light">
-<nav class="navbar navbar-dark bg-secondary mb-4 shadow">
-    <div class="container">
-        <span class="navbar-brand mb-0 h1"><?= t('settings') ?></span>
-        <img src="assets/img/campusdrivewhite.webp" alt="Logo" class="img-fluid" style="max-height: 50px;">
-        <div>
-            <a href="student.php" class="btn btn-outline-light btn-sm me-2"><?= t('home') ?></a>
-            <?php if ($user['role'] === 'ambassador'): ?>
-                <a href="ambassador.php" class="btn btn-outline-light btn-sm me-2"><?= t('ambassador_area') ?></a>
-            <?php endif; ?>
-            <a href="settings.php" class="btn btn-light btn-sm me-2"><?= t('settings') ?></a>
-            <form method="POST" action="logout.php" class="d-inline">
-                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token']) ?>">
-                <button type="submit" class="btn btn-outline-danger btn-sm"><?= t('logout') ?></button>
-            </form>
-        </div>
-    </div>
-</nav>
+<?php $headerPage = 'settings'; require 'utils/app_header.php'; ?>
 
 <div class="container">
     <div class="row justify-content-center">
@@ -169,44 +197,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             <div class="card shadow-sm mb-4">
                 <div class="card-header bg-white fw-bold"><?= t('account') ?> (<?= htmlspecialchars($user['email']) ?>)</div>
                 <div class="card-body">
-                    <p><?= t('current_role') ?> : <span class="badge bg-primary text-uppercase"><?= t($user['role']) ?></span></p>
-
-                    <?php if ($user['promotion_id']): ?>
-                        <p><?= t('promotion_area') ?> : <b><?= htmlspecialchars($user['promo_name']) ?></b></p>
-                        <p><?= t('area_status') ?> :
-                            <?php if ($user['promo_status'] === 'active'): ?>
-                                <span class="badge bg-success"><?= t('active') ?></span>
-                            <?php else: ?>
-                                <span class="badge bg-warning text-dark"><?= t('pending_approval') ?></span>
-                            <?php endif; ?>
-                        </p>
-                    <?php else: ?>
-                        <p class="text-muted"><?= t('no_promotion') ?></p>
+                    <?php if ($user['role'] === 'admin'): ?>
+                        <p><?= t('current_role') ?> : <span class="badge bg-primary text-uppercase"><?= t('admin') ?></span></p>
                     <?php endif; ?>
+                    <h2 class="h6 mt-3"><?= t('my_promotions') ?></h2>
+                    <?php if (!$myPromotions): ?>
+                        <p class="text-muted"><?= t('no_promotion') ?></p>
+                    <?php else: ?>
+                        <ul class="list-group mb-3" id="my-promotions">
+                            <?php foreach ($myPromotions as $promotion): ?>
+                                <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                    <span>
+                                        <?= htmlspecialchars(html_entity_decode((string) $promotion['name'], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?>
+                                        <span class="badge bg-secondary ms-2"><?= t('role_' . $promotion['role']) ?></span>
+                                        <?php if ($promotion['status'] !== 'active'): ?>
+                                            <span class="badge bg-warning text-dark ms-1"><?= t('pending_approval') ?></span>
+                                        <?php endif; ?>
+                                    </span>
+                                    <span class="d-flex flex-wrap gap-2">
+                                        <?php if ($promotion['status'] === 'active'): ?>
+                                            <a class="btn btn-outline-primary btn-sm" href="student.php?promotion=<?= htmlspecialchars(urlencode((string) $promotion['id']), ENT_QUOTES, 'UTF-8') ?>"><?= t('open_promotion') ?></a>
+                                        <?php endif; ?>
+                                        <?php $isLastAmbassador = in_array((string) $promotion['id'], $lastAmbassadorOf, true); ?>
+                                        <form method="POST" action="settings.php" class="d-inline-flex gap-2">
+                                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
+                                            <input type="hidden" name="promotion_id" value="<?= htmlspecialchars((string) $promotion['id'], ENT_QUOTES, 'UTF-8') ?>">
+                                            <?php if ($promotion['role'] === MembershipRepository::ROLE_AMBASSADOR): ?>
+                                                <button type="submit" name="action" value="step_down" class="btn btn-outline-secondary btn-sm" <?= $isLastAmbassador ? 'disabled' : '' ?> onclick="return confirm(<?= htmlspecialchars(json_encode(t('step_down_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('step_down') ?></button>
+                                            <?php endif; ?>
+                                            <button type="submit" name="action" value="leave_promotion" class="btn btn-outline-danger btn-sm" <?= $isLastAmbassador ? 'disabled' : '' ?> onclick="return confirm(<?= htmlspecialchars(json_encode(t('leave_promotion_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('leave_promotion') ?></button>
+                                        </form>
+                                    </span>
+                                    <?php if ($isLastAmbassador): ?>
+                                        <small class="text-muted w-100"><?= t('last_ambassador_help') ?></small>
+                                    <?php endif; ?>
+                                </li>
+                            <?php endforeach; ?>
+                        </ul>
+                    <?php endif; ?>
+                    <a class="btn btn-outline-secondary btn-sm" href="discover.php"><?= t('hub') ?></a>
+                    <a class="btn btn-outline-secondary btn-sm" href="security.php"><?= t('security') ?></a>
                 </div>
             </div>
 
-            <!-- Create promotion -->
-            <?php if (!$user['promotion_id']): ?>
-                <div class="card shadow-sm border-primary mb-4">
-                    <div class="card-header bg-primary text-white fw-bold">
-                        <?= t('request_promotion') ?>
-                    </div>
-                    <div class="card-body">
-                        <?php if ($error): ?><div class="alert alert-danger"><?= $error ?></div><?php endif; ?>
-                        <p><?= t('request_promotion_help') ?></p>
-                        <form method="POST">
-                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                            <input type="hidden" name="action" value="request_promo">
-                            <div class="mb-3">
-                                <label class="form-label"><?= t('promotion_name') ?></label>
-                                <input type="text" class="form-control" name="promo_name" placeholder="<?= t('promotion_placeholder') ?>" required>
-                            </div>
-                            <button type="submit" class="btn btn-primary"><?= t('submit_request') ?></button>
-                        </form>
-                    </div>
-                </div>
-            <?php endif; ?>
         </div>
     </div>
     <div class="row justify-content-center">
@@ -226,6 +259,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                                 <?php endforeach; ?>
                             </select>
                             <div class="form-text"><?= t('language_help') ?></div>
+                        </div>
+                        <button type="submit" class="btn btn-primary"><?= t('save') ?></button>
+                    </form>
+                </div>
+            </div>
+            <div class="card shadow-sm mb-4">
+                <div class="card-header bg-white fw-bold"><?= t('display') ?></div>
+                <div class="card-body">
+                    <form method="POST">
+                        <input type="hidden" name="action" value="update_display">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token']) ?>">
+                        <div class="form-check form-switch mb-3">
+                            <input type="checkbox" class="form-check-input" role="switch" id="dyslexic_mode" name="dyslexic_mode" value="1" aria-describedby="dyslexic_mode_help" <?= dyslexicMode() ? 'checked' : '' ?>>
+                            <label for="dyslexic_mode" class="form-check-label"><?= t('dyslexic_mode') ?></label>
+                            <div class="form-text" id="dyslexic_mode_help"><?= t('dyslexic_mode_help') ?></div>
+                        </div>
+                        <button type="submit" class="btn btn-primary"><?= t('save') ?></button>
+                    </form>
+                </div>
+            </div>
+            <div class="card shadow-sm mb-4">
+                <div class="card-header bg-white fw-bold"><?= t('time_zone') ?></div>
+                <div class="card-body">
+                    <form method="POST">
+                        <input type="hidden" name="action" value="update_time_zone">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token']) ?>">
+                        <div class="mb-3">
+                            <label for="time_zone" class="form-label"><?= t('time_zone') ?></label>
+                            <select id="time_zone" name="time_zone" class="form-select" aria-describedby="time_zone_help">
+                                <?php foreach (DateTimeZone::listIdentifiers() as $timeZone): ?>
+                                    <option value="<?= $timeZone ?>" <?= displayTimeZone() === $timeZone ? 'selected' : '' ?>><?= str_replace('_', ' ', $timeZone) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <div class="form-text" id="time_zone_help"><?= t('time_zone_help') ?></div>
                         </div>
                         <button type="submit" class="btn btn-primary"><?= t('save') ?></button>
                     </form>
@@ -351,5 +418,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         updatePasswordFormState();
     });
 </script>
+<script src="assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

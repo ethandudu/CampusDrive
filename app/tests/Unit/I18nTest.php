@@ -103,6 +103,7 @@ final class I18nTest extends TestCase
      * with a literal string argument, and asserts each referenced key actually exists
      * in the default locale's translation map, so a typo/rename never silently falls
      * back to displaying the raw key to users.
+     * A literal followed by a concatenation, t('prefix_' . $value), is a prefix: at least one key must start with it.
      */
     public function testEveryLiteralTranslationCallUsesAnExistingKey(): void
     {
@@ -110,11 +111,16 @@ final class I18nTest extends TestCase
         $referenceKeys = array_keys(translations()[DEFAULT_LOCALE]);
 
         $usedKeys = [];
+        $usedPrefixes = [];
         foreach ($this->phpSourceFiles($appDir) as $file) {
             $content = file_get_contents($file);
-            if (preg_match_all('/\bt\(\s*([\'"])([a-zA-Z0-9_]+)\1/', $content, $matches)) {
-                foreach ($matches[2] as $key) {
-                    $usedKeys[$key][] = $file;
+            if (preg_match_all('/\bt\(\s*([\'"])([a-zA-Z0-9_]+)\1(\s*\.)?/', $content, $matches, PREG_SET_ORDER)) {
+                foreach ($matches as $match) {
+                    if (isset($match[3])) {
+                        $usedPrefixes[$match[2]][] = $file;
+                    } else {
+                        $usedKeys[$match[2]][] = $file;
+                    }
                 }
             }
         }
@@ -127,12 +133,25 @@ final class I18nTest extends TestCase
                 $missing[] = sprintf('"%s" (used in %s)', $key, implode(', ', array_unique($files)));
             }
         }
+        foreach ($usedPrefixes as $prefix => $files) {
+            if (array_filter($referenceKeys, static fn (string $key): bool => str_starts_with($key, $prefix)) === []) {
+                $missing[] = sprintf('"%s..." (used in %s)', $prefix, implode(', ', array_unique($files)));
+            }
+        }
 
         $this->assertSame(
             [],
             $missing,
             "The following t() calls reference translation keys that do not exist:\n" . implode("\n", $missing)
         );
+    }
+
+    /** student.php builds these keys from files.processing_status: every value of the ENUM needs a label. */
+    public function testEveryProcessingStatusHasATranslation(): void
+    {
+        foreach (['uploaded', 'scanning', 'clean', 'infected', 'failed'] as $status) {
+            $this->assertArrayHasKey('processing_' . $status, translations()[DEFAULT_LOCALE]);
+        }
     }
 
     /**

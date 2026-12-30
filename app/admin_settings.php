@@ -1,4 +1,5 @@
 <?php
+use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\SettingsRepository;
 
 require_once 'utils/db.php';
@@ -35,6 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $enabled = $submittedEnabled === '1';
         try {
             $repository->updateAnnouncement($text, $enabled);
+            (new LogRepository())->logChange(LogRepository::ACTION_ANNOUNCEMENT_CHANGED, (string) $_SESSION['user_id'], ['shown' => $enabled ? 'yes' : 'no']);
             header('Location: admin_settings.php?success=1');
             exit;
         } catch (InvalidArgumentException $e) {
@@ -54,6 +56,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <title><?= t('global_settings') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light">
 <?php require 'utils/admin_header.php'; ?>
@@ -84,5 +87,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
     </section>
 </main>
+<script src="assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

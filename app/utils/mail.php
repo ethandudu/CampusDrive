@@ -15,11 +15,19 @@ class Mailer {
         $this->mail = new PHPMailer(true);
         $this->mail->isSMTP();
         $this->mail->Host = MAIL_HOST;
-        $this->mail->SMTPAuth = true;
-        $this->mail->Username = MAIL_USERNAME;
-        $this->mail->Password = MAIL_PASSWORD;
-        $this->mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-        $this->mail->Port = 587;
+        $this->mail->Port = MAIL_PORT;
+        $this->mail->SMTPAuth = MAIL_AUTH;
+        if (MAIL_AUTH) {
+            $this->mail->Username = MAIL_USERNAME;
+            $this->mail->Password = MAIL_PASSWORD;
+        }
+        $this->mail->SMTPSecure = match (MAIL_ENCRYPTION) {
+            'ssl' => PHPMailer::ENCRYPTION_SMTPS,
+            'none' => '',
+            default => PHPMailer::ENCRYPTION_STARTTLS,
+        };
+        // Otherwise PHPMailer still encrypts when the server offers it, and fails on a self-signed certificate.
+        $this->mail->SMTPAutoTLS = MAIL_ENCRYPTION !== 'none';
         $this->mail->setFrom(MAIL_FROM, MAIL_FROM_NAME);
         $this->mail->setLanguage('fr');
         $this->mail->CharSet = PHPMailer::CHARSET_UTF8;

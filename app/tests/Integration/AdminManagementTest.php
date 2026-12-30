@@ -3,6 +3,7 @@
 namespace Tests\Integration;
 
 use CampusDrive\Infrastructure\Database\FileRepository;
+use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Session\SessionPolicy;
@@ -11,6 +12,7 @@ use InvalidArgumentException;
 use PDO;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Tests\Support\TestUniversity;
 
 final class AdminManagementTest extends TestCase
 {
@@ -39,6 +41,7 @@ final class AdminManagementTest extends TestCase
         $this->users = new UserRepository($this->db);
         $this->promotions = new PromotionRepository($this->db);
         $this->files = new FileRepository($this->db);
+        TestUniversity::forDomain($this->db);
         $this->directory = sys_get_temp_dir() . '/campusdrive_admin_' . bin2hex(random_bytes(6));
         mkdir($this->directory);
     }
@@ -64,9 +67,13 @@ final class AdminManagementTest extends TestCase
     private function user(string $role = 'student', ?string $promotionId = null): array
     {
         $email = 'admin_test_' . bin2hex(random_bytes(8)) . '@example.com';
-        $created = $this->users->createUser($email, password_hash('Password123!', PASSWORD_DEFAULT), $promotionId, $role);
-        if ($created[1] !== null) {
-            $this->users->activateUser($created[1]);
+        $created = $this->users->createUser($email, password_hash('Password123!', PASSWORD_DEFAULT), emailVerified: true);
+        if ($promotionId !== null) {
+            (new MembershipRepository($this->db))->addMember(
+                $promotionId,
+                $created['id'],
+                $role === 'ambassador' ? MembershipRepository::ROLE_AMBASSADOR : MembershipRepository::ROLE_MEMBER
+            );
         }
         $user = $this->users->loginUser($email, 'Password123!')[0];
         $this->userIds[] = (string) $user['id'];
@@ -107,30 +114,46 @@ final class AdminManagementTest extends TestCase
         $this->assertInvalid('admin_record_missing', fn() => $this->users->updateEmail('missing', $newEmail));
     }
 
-    public function testAmbassadorMovesAndReplacementsRespectMembership(): void
+    public function testLastAmbassadorRuleOnApprovalAndAccountDeletion(): void
     {
-        $old = $this->user('ambassador');
-        $promotion = $this->promotion($old);
-        $this->users->updatePromotionForAdmin($old['id'], $promotion, true);
-        $other = $this->user('ambassador', $promotion);
-        $student = $this->user('student', $promotion);
-        $outsider = $this->user();
-        $this->assertInvalid('admin_confirm_ambassador_move', fn() => $this->users->updatePromotionForAdmin($old['id'], null, false));
-        $this->assertInvalid('admin_record_missing', fn() => $this->users->updatePromotionForAdmin($student['id'], 'missing', false));
-        $this->assertInvalid('admin_invalid_ambassador', fn() => $this->promotions->replaceAmbassador($promotion, $old['id'], $outsider['id']));
-        $this->promotions->replaceAmbassador($promotion, $old['id'], $student['id']);
-        $this->assertSame('student', $this->users->getUserDetails($old['id'])['role']);
-        $this->assertSame('ambassador', $this->users->getUserDetails($student['id'])['role']);
-        $this->assertSame('ambassador', $this->users->getUserDetails($other['id'])['role']);
-        $this->users->updatePromotionForAdmin($student['id'], null, true);
-        $this->assertNull($this->users->getUserDetails($student['id'])['promotion_id']);
+        $creator = $this->user();
+        $request = $this->promotion($creator);
+        $memberships = new MembershipRepository($this->db);
+
+        // Approval: the creator is (again) the ambassador; without one, the promotion stays pending.
+        $this->db->prepare('DELETE FROM promotion_members WHERE promotion_id = ?')->execute([$request]);
+        $this->promotions->approvePromotion($request);
+        $this->assertSame('active', $this->promotions->getPromotionStatus($request));
+        $this->assertSame('ambassador', $memberships->getRole($request, $creator['id']));
+        $this->assertInvalid('admin_record_missing', fn() => $this->promotions->approvePromotion($request));
+        $orphan = $this->promotion($creator);
+        $this->db->prepare('UPDATE promotions SET created_by = NULL WHERE id = ?')->execute([$orphan]);
+        $this->db->prepare('DELETE FROM promotion_members WHERE promotion_id = ?')->execute([$orphan]);
+        $this->assertInvalid('admin_promotion_without_ambassador', fn() => $this->promotions->approvePromotion($orphan));
+        $this->assertSame('pending', $this->promotions->getPromotionStatus($orphan));
+
+        // Deletion: refused for the last ambassador of an active promotion, by the user or an admin.
+        $admin = $this->user();
+        $this->assertInvalid('last_ambassador', fn() => $this->users->deleteAccount($creator['id']));
+        $this->assertInvalid('last_ambassador', fn() => $this->users->deleteUserForAdmin($creator['id'], $admin['id']));
+        $this->assertNotNull($this->users->getUserDetails($creator['id']));
+
+        // With a second ambassador, the account goes, and its own pending request with it.
+        $second = $this->user('ambassador', $request);
+        $_SESSION['user_id'] = $creator['id'];
+        $pending = $this->promotions->requestPromotion('Pending request');
+        $this->promotionIds[] = $pending;
+        $this->assertTrue($this->users->deleteAccount($creator['id']));
+        $this->assertNull($this->users->getUserDetails($creator['id']));
+        $this->assertNull($this->promotions->getPromotionDetails($pending));
+        $this->assertSame('active', $this->promotions->getPromotionStatus($request));
+        $this->assertSame('ambassador', $memberships->getRole($request, $second['id']));
     }
 
     public function testDeletionRetainsOrRemovesFilesAsAppropriate(): void
     {
-        $owner = $this->user('ambassador');
+        $owner = $this->user();
         $promotion = $this->promotion($owner);
-        $this->users->updatePromotionForAdmin($owner['id'], $promotion, true);
         $student = $this->user('student', $promotion);
         $session = ['auth_fingerprint' => SessionPolicy::fingerprint($student['password'])];
         file_put_contents($this->directory . '/test.pdf', 'test');
@@ -156,7 +179,29 @@ final class AdminManagementTest extends TestCase
         $this->promotions->deleteForAdmin($promotion, new UploadStorage($this->directory));
         $this->assertFileDoesNotExist($this->directory . '/test.pdf');
         $this->assertNull($this->promotions->getPromotionDetails($promotion));
-        $this->assertNull($this->users->getUserDetails($owner['id'])['promotion_id']);
-        $this->assertSame('ambassador', $this->users->getUserDetails($owner['id'])['role']);
+        $this->assertSame([], (new MembershipRepository($this->db))->listForUser($owner['id']));
+        $this->assertSame('student', $this->users->getUserDetails($owner['id'])['role']);
+    }
+
+    public function testPrivacySettingsKeepHiddenPromotionsOnInvitation(): void
+    {
+        $promotion = $this->promotion($this->user());
+        $details = fn(): array => $this->promotions->getPromotionDetails($promotion);
+
+        $this->promotions->updatePrivacy($promotion, "  Line one\r\nLine <two> & more  ", 'visible', 'request');
+        $this->assertSame("Line one\nLine <two> & more", $details()['description'], 'stored as plain text');
+        $this->assertSame(['visible', 'request'], [$details()['visibility'], $details()['join_policy']]);
+
+        $this->promotions->updatePrivacy($promotion, '', 'hidden', 'open');
+        $this->assertNull($details()['description']);
+        $this->assertSame(['hidden', 'invite'], [$details()['visibility'], $details()['join_policy']], 'hidden means invitation only');
+
+        $this->assertInvalid('promotion_description_too_long', fn() => $this->promotions->updatePrivacy($promotion, str_repeat('é', 501), 'visible', 'open'));
+        $this->assertInvalid('invalid_privacy_settings', fn() => $this->promotions->updatePrivacy($promotion, '', 'public', 'open'));
+        $this->assertInvalid('invalid_privacy_settings', fn() => $this->promotions->updatePrivacy($promotion, '', 'visible', 'anyone'));
+        $this->assertInvalid('invalid_privacy_settings', fn() => $this->promotions->updatePrivacy($promotion, "bad\x07", 'visible', 'open'));
+        $this->assertInvalid('admin_record_missing', fn() => $this->promotions->updatePrivacy('00000000-0000-0000-0000-000000000000', '', 'visible', 'open'));
+        $this->promotions->updatePrivacy($promotion, str_repeat('é', 500), 'visible', 'open');
+        $this->assertSame(['visible', 'open'], [$details()['visibility'], $details()['join_policy']]);
     }
 }

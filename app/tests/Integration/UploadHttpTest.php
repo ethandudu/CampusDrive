@@ -5,6 +5,7 @@ namespace Tests\Integration;
 use CampusDrive\Infrastructure\Storage\UploadStorage;
 use PDO;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestUniversity;
 
 final class UploadHttpTest extends TestCase
 {
@@ -29,9 +30,12 @@ final class UploadHttpTest extends TestCase
         $this->promotionId = $this->db->query('SELECT UUID()')->fetchColumn();
         $this->userId = $this->db->query('SELECT UUID()')->fetchColumn();
         $this->email = 'upload_' . bin2hex(random_bytes(6)) . '@example.com';
-        $this->db->prepare("INSERT INTO promotions (id, name, status) VALUES (?, 'Upload test', 'active')")->execute([$this->promotionId]);
-        $this->db->prepare("INSERT INTO users (id, email, password, role, language, promotion_id) VALUES (?, ?, ?, 'student', 'en', ?)")
-            ->execute([$this->userId, $this->email, password_hash('Password123!', PASSWORD_DEFAULT), $this->promotionId]);
+        $this->db->prepare("INSERT INTO promotions (id, name, status, university_id) VALUES (?, 'Upload test', 'active', ?)")
+            ->execute([$this->promotionId, TestUniversity::forDomain($this->db)]);
+        $this->db->prepare("INSERT INTO users (id, email, password, role, language) VALUES (?, ?, ?, 'student', 'en')")
+            ->execute([$this->userId, $this->email, password_hash('Password123!', PASSWORD_DEFAULT)]);
+        $this->db->prepare("INSERT INTO promotion_members (promotion_id, user_id, role) VALUES (?, ?, 'member')")
+            ->execute([$this->promotionId, $this->userId]);
     }
 
     protected function tearDown(): void
@@ -102,10 +106,15 @@ final class UploadHttpTest extends TestCase
         $page = $this->request($url . '/login.php');
         self::assertMatchesRegularExpression('/name="csrf_token" value="([^"]+)"/', $page);
         preg_match('/name="csrf_token" value="([^"]+)"/', $page, $matches);
+        // A code already waiting: no email is sent, and its value is known.
+        $this->db->prepare('INSERT INTO login_codes (user_id, code_hash, expires_at) VALUES (?, ?, ?)')
+            ->execute([$this->userId, password_hash('123456', PASSWORD_BCRYPT, ['cost' => 4]), time() + 600]);
         $this->request($url . '/login.php', http_build_query([
             'csrf_token' => $matches[1], 'email' => $this->email, 'password' => 'Password123!', 'action' => 'login',
         ]), 'application/x-www-form-urlencoded');
-        $page = $this->request($url . '/student.php');
+        preg_match('/name="csrf_token" value="([^"]+)"/', $this->request($url . '/login_code.php'), $matches);
+        $this->request($url . '/login_code.php', http_build_query(['csrf_token' => $matches[1], 'code' => '123456']), 'application/x-www-form-urlencoded');
+        $page = $this->request($url . '/student.php?promotion=' . $this->promotionId);
         self::assertMatchesRegularExpression('/name="csrf_token" value="([^"]+)"/', $page);
         preg_match('/name="csrf_token" value="([^"]+)"/', $page, $matches);
         $this->csrf = $matches[1];
@@ -115,6 +124,7 @@ final class UploadHttpTest extends TestCase
     {
         $boundary = 'test' . bin2hex(random_bytes(12));
         $body = "--$boundary\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\n{$this->csrf}\r\n"
+            . "--$boundary\r\nContent-Disposition: form-data; name=\"promotion_id\"\r\n\r\n{$this->promotionId}\r\n"
             . "--$boundary\r\nContent-Disposition: form-data; name=\"file_upload\"; filename=\"test.pdf\"\r\n"
             . "Content-Type: application/pdf\r\n\r\n$contents\r\n--$boundary--\r\n";
         return $this->request($url . '/student.php', $body, 'multipart/form-data; boundary=' . $boundary);

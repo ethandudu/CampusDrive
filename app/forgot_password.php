@@ -1,19 +1,28 @@
 <?php
 
 use CampusDrive\Infrastructure\Database\LogRepository;
-use CampusDrive\Infrastructure\Database\UserRepository;
+use CampusDrive\Infrastructure\Database\RateLimitRepository;
+use CampusDrive\Infrastructure\Queue\DatabaseJobQueue;
+use CampusDrive\Infrastructure\Queue\JobType;
 
 require_once 'utils/db.php';
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
-require_once 'utils/mail.php';
-require_once 'utils/emailTemplates/password_reset.php';
+require_once 'utils/input.php';
+require_once 'utils/captcha.php';
+
+serveCaptchaImage();
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 
 $message = isset($_GET['sent']) ? t('password_reset_email_sent') : '';
+$error = '';
+$email = '';
+$limits = new RateLimitRepository();
+$network = RateLimitRepository::network();
+$captchaRequired = $limits->count('reset_network', $network) >= RateLimitRepository::RESET_NETWORK_CAPTCHA;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (
@@ -25,25 +34,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         die(t('security_error'));
     }
 
-    $email = $_POST['email'] ?? '';
-    if (is_string($email) && filter_var($email, FILTER_VALIDATE_EMAIL) !== false) {
-        $token = bin2hex(random_bytes(32));
-        $accountEmail = (new UserRepository())->createPasswordResetToken(
-            $email,
-            hash('sha256', $token),
-            time() + 3600
-        );
-
-        (new LogRepository())->logPasswordResetRequest($email);
-        if ($accountEmail !== null) {
-            $resetLink = rtrim(APP_BASE_URL, '/') . '/reset_password.php?token=' . urlencode($token);
-            $emailTemplate = passwordResetEmailTemplate($resetLink);
-            (new Mailer())->sendMail($accountEmail, $emailTemplate['subject'], $emailTemplate['body']);
+    $email = inputString($_POST, 'email');
+    $valid = filter_var($email, FILTER_VALIDATE_EMAIL) !== false;
+    if ($valid && $limits->hit('reset_network', $network, RateLimitRepository::EMAIL_WINDOW) > RateLimitRepository::RESET_NETWORK_CAPTCHA
+        && !(new Captcha())->checkCaptcha(trim(inputString($_POST, 'captcha')))) {
+        $limits->release('reset_network', $network);
+        $captchaRequired = true;
+        $error = t(inputString($_POST, 'captcha') === '' ? 'captcha_required' : 'captcha_invalid');
+    } elseif ($valid) {
+        // This page never looks for the account: the time it takes would tell whether the address is registered. The
+        // worker does, and sends the link. Past the limit, the answer is the same and the last link received stays valid.
+        if ($limits->hit('reset_address', strtolower($email), RateLimitRepository::EMAIL_WINDOW) <= RateLimitRepository::EMAIL_ADDRESS_MAX) {
+            (new DatabaseJobQueue())->enqueue(JobType::PasswordReset, null, ['email' => $email]);
         }
+        (new LogRepository())->logPasswordResetRequest($email);
     }
 
-    header('Location: forgot_password.php?sent=1');
-    exit;
+    if ($error === '') {
+        header('Location: forgot_password.php?sent=1');
+        exit;
+    }
 }
 ?>
 <!DOCTYPE html>
@@ -54,6 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <title><?= t('forgot_password') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light d-flex align-items-center vh-100">
 <div class="container">
@@ -69,12 +80,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <?php if ($message): ?>
                         <div class="alert alert-info"><?= htmlspecialchars($message, ENT_QUOTES, 'UTF-8') ?></div>
                     <?php endif; ?>
+                    <?php if ($error): ?>
+                        <div class="alert alert-danger"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></div>
+                    <?php endif; ?>
                     <form method="post" action="forgot_password.php">
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>">
                         <div class="mb-3">
                             <label for="email" class="form-label"><?= t('email') ?></label>
-                            <input type="email" class="form-control" id="email" name="email" autocomplete="email" required>
+                            <input type="email" class="form-control" id="email" name="email" autocomplete="email" value="<?= htmlspecialchars($email, ENT_QUOTES, 'UTF-8') ?>" required>
                         </div>
+                        <?= $captchaRequired ? captchaField('forgot_password.php') : '' ?>
                         <button type="submit" class="btn btn-primary w-100"><?= t('request_password_reset') ?></button>
                     </form>
                     <div class="mt-3 text-center">

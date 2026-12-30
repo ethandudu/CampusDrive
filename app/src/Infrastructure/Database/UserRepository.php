@@ -12,7 +12,19 @@ final class UserRepository extends DatabaseRepository
      */
     private const DUMMY_PASSWORD_HASH = '$2y$12$gqiByudwfFD6.bVw5.faxehqAJ13seW/6kgJZ/HS0Poj.VqaodITW';
 
-    public function createUser(string $email, string $password, ?string $promotion_id, string $role): array
+    /**
+     * Creates a student account (the global role; roles in promotions live in promotion_members).
+     *
+     * An address not yet verified gets an activation token: the account cannot sign in until the link sent by
+     * email is opened. An address proven by an invitation link is verified. Only a hash of the token is stored:
+     * the returned one is for the email.
+     *
+     * @param string $language the one the person was using the site in
+     * @param bool $dyslexicMode likewise
+     * @return array{id: string, activation_token: ?string}
+     * @throws InvalidArgumentException if the address is invalid or already registered
+     */
+    public function createUser(string $email, string $password, bool $emailVerified = false, string $language = 'fr', bool $dyslexicMode = false): array
     {
         if (!InputSanitizer::isValidEmail($email)) {
             throw new InvalidArgumentException("Adresse email invalide.");
@@ -21,24 +33,36 @@ final class UserRepository extends DatabaseRepository
         if ($this->isEmailRegistered($email)) {
             throw new InvalidArgumentException("Cette adresse email est déjà utilisée.");
         }
-        if (!in_array($role, ['student', 'ambassador'], true)) {
-            throw new InvalidArgumentException('Invalid role.');
+        $activationToken = $emailVerified ? null : bin2hex(random_bytes(16));
+        $id = $this->connection()->query('SELECT UUID()')->fetchColumn();
+        if (!is_string($id)) {
+            throw new \RuntimeException('Could not generate a user UUID.');
         }
 
-        if ($role === 'ambassador') {
-            $activationToken = bin2hex(random_bytes(16));
-        } else {
-            $activationToken = null;
-        }
+        $stmt = $this->connection()->prepare("INSERT INTO users (id, email, password, role, activation_token, language, dyslexic_mode) VALUES (?, ?, ?, 'student', ?, ?, ?)");
+        $stmt->execute([$id, InputSanitizer::sanitize($email), $password, $activationToken === null ? null : hash('sha256', $activationToken), $language, (int) $dyslexicMode]);
+        return ['id' => $id, 'activation_token' => $activationToken];
+    }
 
-        $stmt = $this->connection()->prepare("INSERT INTO users (email, password, role, promotion_id, activation_token) VALUES (?, ?, ?, ?, ?)");
-        return [$stmt->execute([
-            InputSanitizer::sanitize($email),
-            $password,
-            InputSanitizer::sanitize($role),
-            InputSanitizer::sanitize($promotion_id),
-            $activationToken ?? null
-        ]), $activationToken];
+    /**
+     * Creates an administrator (scripts/create-admin.php). The address counts as verified.
+     *
+     * @return string the account's id
+     * @throws InvalidArgumentException if the address is invalid or already registered
+     */
+    public function createAdmin(string $email, string $passwordHash): string
+    {
+        $connection = $this->connection();
+        $connection->beginTransaction();
+        try {
+            $id = $this->createUser($email, $passwordHash, emailVerified: true)['id'];
+            $connection->prepare("UPDATE users SET role = 'admin' WHERE id = ?")->execute([$id]);
+            $connection->commit();
+            return $id;
+        } catch (\Throwable $e) {
+            $connection->rollBack();
+            throw $e;
+        }
     }
 
     public function deleteUser(string $user_id): bool
@@ -48,16 +72,81 @@ final class UserRepository extends DatabaseRepository
         return $this->preserveLogEmails($userId, static fn() => $stmt->execute([$userId]));
     }
 
+    /**
+     * Deletes an account at an administrator's request, under the same rule as deleteAccount().
+     *
+     * @throws InvalidArgumentException 'admin_cannot_delete_self' or 'last_ambassador'
+     */
     public function deleteUserForAdmin(string $userId, string $adminId): bool
     {
         if ($userId === $adminId) {
             throw new InvalidArgumentException('admin_cannot_delete_self');
         }
         $stmt = $this->connection()->prepare('DELETE FROM users WHERE id = ? AND id <> ?');
-        return $this->preserveLogEmails($userId, static function () use ($stmt, $userId, $adminId): bool {
+        return $this->preserveLogEmails($userId, function () use ($stmt, $userId, $adminId): bool {
+            $this->releaseAmbassadorships($userId);
             $stmt->execute([$userId, $adminId]);
             return $stmt->rowCount() === 1;
         });
+    }
+
+    /**
+     * Deletes the user's own account. The last ambassador of an active promotion must first hand the role
+     * over; a promotion request they are the only ambassador of is withdrawn with the account.
+     *
+     * @throws InvalidArgumentException 'last_ambassador'
+     */
+    public function deleteAccount(string $userId): bool
+    {
+        $stmt = $this->connection()->prepare('DELETE FROM users WHERE id = ?');
+        return $this->preserveLogEmails($userId, function () use ($stmt, $userId): bool {
+            $this->releaseAmbassadorships($userId);
+            $stmt->execute([$userId]);
+            return $stmt->rowCount() === 1;
+        });
+    }
+
+    /**
+     * Run inside the deletion's transaction: locks the ambassador rows of the user's promotions, refuses
+     * if the user is the last ambassador of an active one (unless $evenLast), and deletes the pending ones
+     * they alone lead.
+     *
+     * @throws InvalidArgumentException 'last_ambassador'
+     */
+    private function releaseAmbassadorships(string $userId, bool $evenLast = false): void
+    {
+        $connection = $this->connection();
+        $stmt = $connection->prepare(
+            "SELECT m.promotion_id, m.user_id, p.status
+             FROM promotion_members m JOIN promotions p ON p.id = m.promotion_id
+             WHERE m.role = 'ambassador'
+               AND m.promotion_id IN (SELECT promotion_id FROM promotion_members WHERE user_id = ? AND role = 'ambassador')
+             FOR UPDATE"
+        );
+        $stmt->execute([$userId]);
+        $ambassadors = [];
+        $status = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $ambassadors[(string) $row['promotion_id']][] = (string) $row['user_id'];
+            $status[(string) $row['promotion_id']] = (string) $row['status'];
+        }
+        $orphanedRequests = [];
+        foreach ($ambassadors as $promotionId => $userIds) {
+            if ($userIds !== [$userId]) {
+                continue;
+            }
+            if ($status[$promotionId] !== 'pending') {
+                if ($evenLast) {
+                    continue;
+                }
+                throw new InvalidArgumentException('last_ambassador');
+            }
+            $orphanedRequests[] = $promotionId;
+        }
+        $delete = $connection->prepare("DELETE FROM promotions WHERE id = ? AND status = 'pending'");
+        foreach ($orphanedRequests as $promotionId) {
+            $delete->execute([$promotionId]);
+        }
     }
 
     /**
@@ -83,7 +172,7 @@ final class UserRepository extends DatabaseRepository
 
     public function getUserDetails(string $user_id): ?array
     {
-        $stmt = $this->connection()->prepare("SELECT u.*, p.name as promo_name, p.status as promo_status FROM users u LEFT JOIN promotions p ON u.promotion_id = p.id WHERE u.id = ?");
+        $stmt = $this->connection()->prepare('SELECT * FROM users WHERE id = ?');
         $stmt->execute([InputSanitizer::sanitize($user_id)]);
         return $stmt->fetch() ?: null;
     }
@@ -91,13 +180,47 @@ final class UserRepository extends DatabaseRepository
     /**
      * Minimal, always-fresh view of a user used to revalidate an existing session.
      *
-     * @return array{id: string, role: string, promotion_id: ?string, password: string}|null
+     * @return array{id: string, role: string, password: string}|null
      */
     public function getSessionState(string $user_id): ?array
     {
-        $stmt = $this->connection()->prepare("SELECT id, role, promotion_id, password FROM users WHERE id = ?");
+        $stmt = $this->connection()->prepare("SELECT id, role, password FROM users WHERE id = ?");
         $stmt->execute([$user_id]);
         return $stmt->fetch() ?: null;
+    }
+
+    /**
+     * The administrators' accounts: what it takes to write to them.
+     *
+     * @return list<array{id: string, email: string, language: string}>
+     */
+    public function adminAccounts(): array
+    {
+        return $this->connection()->query(
+            "SELECT id, email, language FROM users WHERE role = 'admin' AND activation_token IS NULL ORDER BY email"
+        )->fetchAll();
+    }
+
+    /** Records a successful sign-in: the account's inactivity counts from now, and any warning is void. */
+    public function recordLogin(string $userId): void
+    {
+        $this->connection()->prepare('UPDATE users SET last_login_at = CURRENT_TIMESTAMP, inactivity_warned_at = NULL WHERE id = ?')
+            ->execute([$userId]);
+    }
+
+    /**
+     * Deletes an account for inactivity (RetentionRepository). Unlike deleteAccount(), the last ambassador
+     * of an active promotion is deleted too: the promotion is left without one, for an administrator to
+     * appoint another. The pending promotion requests they alone lead are deleted.
+     */
+    public function deleteInactiveAccount(string $userId): bool
+    {
+        $stmt = $this->connection()->prepare("DELETE FROM users WHERE id = ? AND role <> 'admin'");
+        return $this->preserveLogEmails($userId, function () use ($stmt, $userId): bool {
+            $this->releaseAmbassadorships($userId, evenLast: true);
+            $stmt->execute([$userId]);
+            return $stmt->rowCount() === 1;
+        });
     }
 
     public function updateUserLanguage(string $userId, string $language): bool
@@ -110,10 +233,48 @@ final class UserRepository extends DatabaseRepository
         return $stmt->execute([$language, $userId]);
     }
 
-    public function activateUser(string $activationToken): bool
+    public function updateUserDyslexicMode(string $userId, bool $enabled): bool
     {
-        $stmt = $this->connection()->prepare("UPDATE users SET activation_token = NULL WHERE activation_token = ?");
-        return $stmt->execute([InputSanitizer::sanitize($activationToken)]);
+        $stmt = $this->connection()->prepare('UPDATE users SET dyslexic_mode = ? WHERE id = ?');
+        return $stmt->execute([(int) $enabled, $userId]);
+    }
+
+    public function updateUserTimeZone(string $userId, string $timeZone): bool
+    {
+        if (!in_array($timeZone, \DateTimeZone::listIdentifiers(), true)) {
+            throw new InvalidArgumentException('Unsupported time zone.');
+        }
+
+        $stmt = $this->connection()->prepare('UPDATE users SET time_zone = ? WHERE id = ?');
+        return $stmt->execute([$timeZone, $userId]);
+    }
+
+    /** Whether an account waits for its activation with this token. */
+    public function isActivationPending(string $activationToken): bool
+    {
+        $stmt = $this->connection()->prepare('SELECT 1 FROM users WHERE activation_token = ?');
+        $stmt->execute([hash('sha256', $activationToken)]);
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
+     * Activates the account of an activation link. The link proves the address, the password proves that the
+     * person opening it is the one who registered: without it, anyone could register someone else's address
+     * and wait for the link to be opened.
+     *
+     * @return bool false if the token is unknown or the password is not the account's
+     */
+    public function activateUser(string $activationToken, string $password): bool
+    {
+        $stmt = $this->connection()->prepare('SELECT id FROM users WHERE activation_token = ?');
+        $stmt->execute([hash('sha256', $activationToken)]);
+        $userId = $stmt->fetchColumn();
+        if ($userId === false || !$this->verifyPassword((string) $userId, $password)) {
+            return false;
+        }
+        $stmt = $this->connection()->prepare('UPDATE users SET activation_token = NULL WHERE id = ? AND activation_token = ?');
+        $stmt->execute([$userId, hash('sha256', $activationToken)]);
+        return $stmt->rowCount() === 1;
     }
 
     public function loginUser(string $email, string $password): ?array
@@ -214,6 +375,10 @@ final class UserRepository extends DatabaseRepository
         return (string) $user['email'];
     }
 
+    /**
+     * Sets a new password from a reset link. The link proves the address, so an account still waiting for its
+     * activation is activated too: whoever registered it with another password loses it.
+     */
     public function resetPasswordWithToken(string $tokenHash, string $newPassword, ?string &$resetUserId = null): bool
     {
         $connection = $this->connection();
@@ -242,6 +407,7 @@ final class UserRepository extends DatabaseRepository
             }
 
             $this->storePasswordHash((string) $userId, password_hash($newPassword, PASSWORD_DEFAULT));
+            $connection->prepare('UPDATE users SET activation_token = NULL WHERE id = ?')->execute([$userId]);
             $deleteOthers = $connection->prepare('DELETE FROM password_reset_tokens WHERE user_id = ?');
             $deleteOthers->execute([$userId]);
             $connection->commit();
@@ -263,18 +429,34 @@ final class UserRepository extends DatabaseRepository
         return $this->updateUserPassword($userId, $password, $password);
     }
 
-    public function getTotalUsers(): int
-    {
-        $stmt = $this->connection()->query("SELECT COUNT(*) FROM users");
-        return (int) $stmt->fetchColumn();
-    }
-
+    /**
+     * Every account with its promotions: 'memberships' lists promotion_id, name, status, role and the
+     * promotion's ambassador_count, ambassadors first.
+     */
     public function getAllUsers(): array
     {
-        return $this->connection()->query(
-            'SELECT u.id, u.email, u.role, u.promotion_id, u.activation_token, p.name AS promo_name
-             FROM users u LEFT JOIN promotions p ON p.id = u.promotion_id ORDER BY u.email'
+        $users = [];
+        foreach ($this->connection()->query('SELECT id, email, role, activation_token FROM users ORDER BY email')->fetchAll() as $user) {
+            $users[(string) $user['id']] = $user + ['memberships' => []];
+        }
+        $memberships = $this->connection()->query(
+            "SELECT m.user_id, m.promotion_id, m.role, p.name, p.status,
+                    (SELECT COUNT(*) FROM promotion_members a WHERE a.promotion_id = m.promotion_id AND a.role = 'ambassador') AS ambassador_count
+             FROM promotion_members m JOIN promotions p ON p.id = m.promotion_id
+             ORDER BY m.role = 'ambassador' DESC, p.name, p.id"
         )->fetchAll();
+        foreach ($memberships as $membership) {
+            if (isset($users[(string) $membership['user_id']])) {
+                $users[(string) $membership['user_id']]['memberships'][] = [
+                    'promotion_id' => (string) $membership['promotion_id'],
+                    'name' => $membership['name'],
+                    'status' => $membership['status'],
+                    'role' => $membership['role'],
+                    'ambassador_count' => (int) $membership['ambassador_count'],
+                ];
+            }
+        }
+        return array_values($users);
     }
 
     public function updateEmail(string $userId, string $email): bool
@@ -299,6 +481,7 @@ final class UserRepository extends DatabaseRepository
                 $stmt->execute([$storedEmail, $userId]);
                 $stmt = $connection->prepare('DELETE FROM password_reset_tokens WHERE user_id = ?');
                 $stmt->execute([$userId]);
+                (new LoginCodeRepository($connection))->delete($userId);
             }
             $connection->commit();
             return true;
@@ -308,36 +491,6 @@ final class UserRepository extends DatabaseRepository
                 throw new InvalidArgumentException('admin_email_taken', 0, $e);
             }
             throw $e;
-        } catch (\Throwable $e) {
-            $connection->rollBack();
-            throw $e;
-        }
-    }
-
-    public function updatePromotionForAdmin(string $userId, ?string $promotionId, bool $confirmAmbassadorMove): void
-    {
-        $connection = $this->connection();
-        $connection->beginTransaction();
-        try {
-            if ($promotionId !== null) {
-                $stmt = $connection->prepare('SELECT id FROM promotions WHERE id = ? FOR UPDATE');
-                $stmt->execute([$promotionId]);
-                if ($stmt->fetchColumn() === false) {
-                    throw new InvalidArgumentException('admin_record_missing');
-                }
-            }
-            $stmt = $connection->prepare('SELECT role, promotion_id FROM users WHERE id = ? FOR UPDATE');
-            $stmt->execute([$userId]);
-            $user = $stmt->fetch();
-            if (!$user) {
-                throw new InvalidArgumentException('admin_record_missing');
-            }
-            if ($user['role'] === 'ambassador' && $user['promotion_id'] !== $promotionId && !$confirmAmbassadorMove) {
-                throw new InvalidArgumentException('admin_confirm_ambassador_move');
-            }
-            $stmt = $connection->prepare('UPDATE users SET promotion_id = ? WHERE id = ?');
-            $stmt->execute([$promotionId, $userId]);
-            $connection->commit();
         } catch (\Throwable $e) {
             $connection->rollBack();
             throw $e;
@@ -359,6 +512,17 @@ final class UserRepository extends DatabaseRepository
         $encoded = InputSanitizer::sanitize($password);
 
         return $encoded !== null && $encoded !== $password && password_verify($encoded, $hash);
+    }
+
+    /**
+     * The account of an address, whatever its case, or null.
+     */
+    public function findIdByEmail(string $email): ?string
+    {
+        $stmt = $this->connection()->prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)');
+        $stmt->execute([InputSanitizer::sanitize(trim($email))]);
+        $id = $stmt->fetchColumn();
+        return $id === false ? null : (string) $id;
     }
 
     public function isEmailRegistered(string $email): bool

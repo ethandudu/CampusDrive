@@ -16,6 +16,7 @@ header('Cache-Control: no-store');
     <title><?= t('maintenance_title') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="/assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light d-flex align-items-center vh-100">
 <div class="container">

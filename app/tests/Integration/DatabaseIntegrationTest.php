@@ -5,9 +5,11 @@ namespace Tests\Integration;
 use PHPUnit\Framework\TestCase;
 use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\FileRepository;
+use CampusDrive\Infrastructure\Database\MembershipRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Session\SessionPolicy;
+use Tests\Support\TestUniversity;
 
 /**
  * These tests exercise the database repositories against a real MySQL/MariaDB
@@ -38,6 +40,7 @@ final class DatabaseIntegrationTest extends TestCase
         $this->users = new UserRepository($pdo);
         $this->promotions = new PromotionRepository($pdo);
         $this->files = new FileRepository($pdo);
+        TestUniversity::forDomain($pdo);
     }
 
     public function testCreateAndLoginUser(): void
@@ -45,7 +48,7 @@ final class DatabaseIntegrationTest extends TestCase
         $email = 'integration_' . bin2hex(random_bytes(4)) . '@example.com';
         $password = password_hash('Secret123!', PASSWORD_DEFAULT);
 
-        $this->assertTrue($this->users->createUser($email, $password, null, 'student')[0]);
+        $this->assertNotEmpty($this->users->createUser($email, $password, emailVerified: true)['id']);
 
         $user = $this->users->loginUser($email, 'Secret123!');
         $this->assertNotNull($user);
@@ -58,7 +61,7 @@ final class DatabaseIntegrationTest extends TestCase
         $email = 'integration_' . bin2hex(random_bytes(4)) . '@example.com';
         $password = password_hash('Secret123!', PASSWORD_DEFAULT);
 
-        $this->users->createUser($email, $password, null, 'student');
+        $this->users->createUser($email, $password, emailVerified: true);
 
         $this->assertNull($this->users->loginUser($email, 'WrongPassword!'));
     }
@@ -66,7 +69,7 @@ final class DatabaseIntegrationTest extends TestCase
     public function testPasswordChangeInvalidatesTheSessionFingerprint(): void
     {
         $email = 'session_' . bin2hex(random_bytes(4)) . '@example.com';
-        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'student');
+        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), emailVerified: true);
         $user = $this->users->loginUser($email, 'Secret123!');
         $session = ['auth_fingerprint' => SessionPolicy::fingerprint($user[0]['password'])];
 
@@ -80,7 +83,7 @@ final class DatabaseIntegrationTest extends TestCase
     public function testFailedPasswordChangeOutputsNothingAndKeepsTheSession(): void
     {
         $email = 'session_' . bin2hex(random_bytes(4)) . '@example.com';
-        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'student');
+        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), emailVerified: true);
         $user = $this->users->loginUser($email, 'Secret123!');
         $session = ['auth_fingerprint' => SessionPolicy::fingerprint($user[0]['password'])];
 
@@ -93,7 +96,7 @@ final class DatabaseIntegrationTest extends TestCase
     public function testSessionStateIsMissingForADeletedUser(): void
     {
         $email = 'session_' . bin2hex(random_bytes(4)) . '@example.com';
-        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'student');
+        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), emailVerified: true);
         $user = $this->users->loginUser($email, 'Secret123!');
 
         $this->users->deleteUser($user[0]['id']);
@@ -104,8 +107,8 @@ final class DatabaseIntegrationTest extends TestCase
     public function testPromotionLifecycle(): void
     {
         $email = 'ambassador_' . bin2hex(random_bytes(4)) . '@example.com';
-        $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'ambassador');
-        $this->assertTrue($this->users->activateUser($created[1]));
+        $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT));
+        $this->assertTrue($this->users->activateUser($created['activation_token'], 'Secret123!'));
         $user = $this->users->loginUser($email, 'Secret123!');
 
         $_SESSION['user_id'] = $user[0]['id'];
@@ -131,11 +134,75 @@ final class DatabaseIntegrationTest extends TestCase
         $this->assertSame('Important update', $this->promotions->getEnabledAnnouncement($promotionId));
     }
 
+    public function testPromotionBelongsToTheUniversityOfItsCreator(): void
+    {
+        $email = 'creator_' . bin2hex(random_bytes(4)) . '@example.com';
+        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), emailVerified: true);
+        $_SESSION['user_id'] = $this->users->loginUser($email, 'Secret123!')[0]['id'];
+
+        $promotionId = $this->promotions->createPromotion('University Test Promotion');
+        try {
+            $details = $this->promotions->getPromotionDetails($promotionId);
+            $this->assertSame(TestUniversity::forDomain(DatabaseConnection::getConnection()), $details['university_id']);
+            $this->assertSame('hidden', $details['visibility']);
+            $this->assertSame('invite', $details['join_policy']);
+        } finally {
+            $this->promotions->deletePendingPromotion($promotionId);
+        }
+    }
+
+    public function testTheCreatorBecomesAmbassadorAndCanOnlyHaveOnePendingRequest(): void
+    {
+        $email = 'requester_' . bin2hex(random_bytes(4)) . '@example.com';
+        $userId = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), emailVerified: true)['id'];
+        $_SESSION['user_id'] = $userId;
+        $memberships = new MembershipRepository(DatabaseConnection::getConnection());
+
+        $promotionId = $this->promotions->requestPromotion('  Requested promotion  ');
+        try {
+            $this->assertSame('Requested promotion', $this->promotions->getPromotionDetails($promotionId)['name']);
+            $this->assertTrue($memberships->isAmbassador($promotionId, $userId));
+            $this->assertSame($promotionId, $this->promotions->getPendingRequest($userId)['id']);
+            try {
+                $this->promotions->requestPromotion('Another one');
+                $this->fail('A second pending request was accepted.');
+            } catch (\InvalidArgumentException $e) {
+                $this->assertSame('promotion_request_pending', $e->getMessage());
+            }
+
+            $this->promotions->updatePromotionStatus($promotionId, 'active');
+            $this->assertNull($this->promotions->getPendingRequest($userId));
+            $second = $this->promotions->requestPromotion('Another one');
+            $this->promotions->deletePendingPromotion($second);
+        } finally {
+            DatabaseConnection::getConnection()->prepare('DELETE FROM promotions WHERE id = ?')->execute([$promotionId]);
+        }
+        foreach (['', '   ', str_repeat('a', 256)] as $name) {
+            try {
+                $this->promotions->requestPromotion($name);
+                $this->fail('Invalid name accepted.');
+            } catch (\InvalidArgumentException $e) {
+                $this->assertSame('admin_invalid_promotion_name', $e->getMessage());
+            }
+        }
+    }
+
+    public function testPromotionCreationIsRefusedOutsideAKnownUniversity(): void
+    {
+        $email = 'outsider_' . bin2hex(random_bytes(4)) . '@unknown-' . bin2hex(random_bytes(4)) . '.org';
+        $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), emailVerified: true);
+        $_SESSION['user_id'] = $this->users->loginUser($email, 'Secret123!')[0]['id'];
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('promotion_university_unknown');
+        $this->promotions->createPromotion('Outsider Promotion');
+    }
+
     public function testFolderCreationAndListing(): void
     {
         $email = 'folderowner_' . bin2hex(random_bytes(4)) . '@example.com';
-        $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT), null, 'ambassador');
-        $this->assertTrue($this->users->activateUser($created[1]));
+        $created = $this->users->createUser($email, password_hash('Secret123!', PASSWORD_DEFAULT));
+        $this->assertTrue($this->users->activateUser($created['activation_token'], 'Secret123!'));
         $user = $this->users->loginUser($email, 'Secret123!');
         $_SESSION['user_id'] = $user[0]['id'];
 
@@ -157,6 +224,9 @@ final class DatabaseIntegrationTest extends TestCase
         $this->assertTrue($this->files->approvePromotionFile($promotionId, $fileId));
         $this->assertTrue($this->promotions->renamePromotionFile($fileId, $promotionId, 'Renamed document.pdf'));
         $this->assertSame('Renamed document.pdf', $this->files->getFile($promotionId, $fileId)['original_name']);
+        // A file cannot be renamed into a program: the extension of its real type is added.
+        $this->assertTrue($this->promotions->renamePromotionFile($fileId, $promotionId, 'exam.bat'));
+        $this->assertSame('exam.bat.pdf', $this->files->getFile($promotionId, $fileId)['original_name']);
         $this->assertFalse($this->promotions->renamePromotionFile($fileId, '00000000-0000-0000-0000-000000000000', 'Wrong promotion.pdf'));
     }
 }

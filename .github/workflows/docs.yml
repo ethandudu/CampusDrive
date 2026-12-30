@@ -1,0 +1,38 @@
+name: Wiki
+
+on:
+  push:
+    branches: [dev]
+    paths: ['docs/**', '.github/workflows/docs.yml']
+  pull_request:
+    branches: [main, beta, dev]
+    paths: ['docs/**', '.github/workflows/docs.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the wiki
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The image of production: a broken link or an invalid page stops the build.
+      - name: Build the image
+        run: docker build --tag campusdrive-docs docs
+
+      - name: Check that the wiki answers
+        run: |
+          docker run --detach --name docs --read-only --tmpfs /tmp --cap-drop ALL --publish 127.0.0.1:8081:8080 campusdrive-docs
+          curl --silent --show-error --fail --retry 10 --retry-delay 1 --retry-all-errors --output /dev/null http://127.0.0.1:8081/
+          curl --silent --show-error --fail --output /dev/null http://127.0.0.1:8081/installation/
+
+      - name: Show the errors of the container
+        if: failure()
+        run: docker logs docs || true

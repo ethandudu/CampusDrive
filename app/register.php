@@ -1,7 +1,11 @@
 <?php
 
+use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\InvitationRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
+use CampusDrive\Infrastructure\Database\MembershipRepository;
+use CampusDrive\Infrastructure\Database\RateLimitRepository;
+use CampusDrive\Infrastructure\Database\UniversityRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 use CampusDrive\Infrastructure\Security\PasswordPolicy;
 
@@ -12,12 +16,10 @@ $invitationRepository = new InvitationRepository();
 $logRepository = new LogRepository();
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
+require_once 'utils/input.php';
 require_once 'dCaptcha/captcha.php';
-require_once 'utils/mail.php';
 require_once 'utils/config.php';
-require_once 'utils/emailTemplates/welcome.php';
-require_once 'utils/emailTemplates/activate_account.php';
-require_once 'utils/emailTemplates/account_exists.php';
+require_once 'utils/emails.php';
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -27,16 +29,14 @@ $captcha = new Captcha();
 
 if (isset($_GET['ShowCaptcha'])) {
     header('Content-Type: image/jpeg');
-    $captcha->generateCaptcha();
+    $captcha->generateCaptcha(6);
     exit;
 }
 
 $message = ''; $error = '';
-$token = htmlspecialchars(trim($_GET['token'] ?? ''));
+$token = htmlspecialchars(trim(inputString($_GET, 'token')));
 $invitation = null;
 $invited_email = '';
-$promo_id = null;
-$role = 'ambassador';
 
 if (isset($_GET['error'])) {
     switch ($_GET['error']) {
@@ -54,7 +54,6 @@ if ($token) {
 
     if ($invitation) {
         $invited_email = $invitation['email'];
-        $promo_id = $invitation['promotion_id'];
         $message = t('invitation_recognized');
     } else {
         $error = t('invalid_invitation');
@@ -62,12 +61,12 @@ if ($token) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
     }
 
-    if($_POST['action'] === 'change_locale' && isset($_POST['locale'])) {
-        $newLocale = $_POST['locale'];
+    if (inputString($_POST, 'action') === 'change_locale') {
+        $newLocale = inputString($_POST, 'locale');
         if (array_key_exists($newLocale, SUPPORTED_LOCALES)) {
             $_SESSION['locale'] = $newLocale;
         }
@@ -75,17 +74,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
-    //check if the email is in the allowed domains
-    $email_domain = substr(strrchr($_POST['email'], "@"), 1);
-    if (!in_array($email_domain, UNIVERSITY_EMAIL_DOMAINS)) {
-        $logRepository->logRegister(false, $_POST['email']);
+    // Only the email domains listed by a university (admin_universities.php) can register.
+    if (!is_string($_POST['email'] ?? null) || (new UniversityRepository())->findByEmail(trim($_POST['email'])) === null) {
+        $logRepository->logRegister(false, is_string($_POST['email'] ?? null) ? $_POST['email'] : '');
         header('Location: register.php?error=invalid_email_domain');
         exit;
     }
 
     // Password complexity validation
-    $password = $_POST['password'] ?? '';
-    $confirm_password = $_POST['confirm_password'] ?? '';
+    $password = inputString($_POST, 'password');
+    $confirm_password = inputString($_POST, 'confirm_password');
     if ($password !== $confirm_password) {
         $error = t('password_mismatch');
     } elseif (($passwordViolation = PasswordPolicy::violation($password)) !== null) {
@@ -93,11 +91,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $email = htmlspecialchars(trim($_POST['email']));
-    $password = password_hash($_POST['password'], PASSWORD_BCRYPT);
-    $captcha_input = htmlspecialchars(trim($_POST['captcha'] ?? ''));
+    $password = password_hash($password, PASSWORD_BCRYPT);
 
-    // Captcha validation
-    if (empty($captcha_input) || strtolower($captcha_input) !== strtolower($_SESSION['captcha'] ?? '')) {
+    // Captcha validation: a code can only be checked once, the page then shows a new one
+    if (!$captcha->checkCaptcha(trim(inputString($_POST, 'captcha')))) {
         $error = t('captcha_invalid');
     }
 
@@ -105,38 +102,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = t('invitation_email_mismatch');
     }
 
+    $limits = new RateLimitRepository();
+    if (!$error && $limits->hit('register_network', RateLimitRepository::network(), RateLimitRepository::EMAIL_WINDOW) > RateLimitRepository::REGISTER_NETWORK_MAX) {
+        $error = t('too_many_requests');
+    }
+
     if (!$error) {
         try {
-            if ($token && is_array($invitation)) {
-                $role = $invitation['role'] ?? 'student';
-            }
+            // The invitation link proves the address: no activation email. Without one, the account is
+            // activated from the link sent by email, then its owner joins or requests a promotion from the hub.
+            $invited = $token && is_array($invitation);
 
             // Never reveal that an address is already registered: answer exactly as for a new
             // account and tell the real owner by email instead.
             if ($userRepository->isEmailRegistered($email)) {
                 $logRepository->logRegister(false, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
-                $accountExistsEmail = accountExistsEmailTemplate($email, rtrim(APP_BASE_URL, '/') . '/login.php');
-                (new Mailer)->sendMail(strtolower($email), $accountExistsEmail['subject'], $accountExistsEmail['body']);
-                header('Location: login.php?registered=' . ($role === 'student' ? '1' : '2'));
+                if ($limits->hit('register_address', $email, RateLimitRepository::EMAIL_WINDOW) <= RateLimitRepository::EMAIL_ADDRESS_MAX) {
+                    $plainEmail = html_entity_decode($email, ENT_QUOTES, 'UTF-8');
+                    $ownerId = $userRepository->findIdByEmail($plainEmail);
+                    sendUserEmail($ownerId === null ? null : $userRepository->getUserDetails($ownerId), 'account_exists',
+                        ['email' => $plainEmail, 'link' => rtrim(APP_BASE_URL, '/') . '/login.php']);
+                }
+                header('Location: login.php?registered=' . ($invited ? '1' : '2'));
                 exit;
             }
 
-            $user = $userRepository->createUser($email, $password, $promo_id, $role);
-            $logRepository->logRegister($user[0] == 1, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
-            if ($user[0] == 1) {
-                if ($role === 'student') {
-                    $invitationRepository->markInvitationAsUsed($token);
-                    $welcomeEmail = welcomeEmailTemplate($email);
-                    (new Mailer)->sendMail(strtolower($email), $welcomeEmail['subject'], $welcomeEmail['body']);
-                    header("Location: login.php?registered=1");
-                } else {
-                    $activationLink = rtrim(APP_BASE_URL, '/') . '/activate.php?token=' . urlencode($user[1]);
-                    $activationEmail = activateAccountEmailTemplate($email, $activationLink);
-                    (new Mailer)->sendMail($email, $activationEmail['subject'], $activationEmail['body']);
-                    header("Location: login.php?registered=2");
+            if ($invited) {
+                // Account, membership and used invitation together: a token can only be used once.
+                $connection = DatabaseConnection::getConnection();
+                $connection->beginTransaction();
+                try {
+                    $consumed = $invitationRepository->consumeInvitation($token);
+                    if ($consumed === null) {
+                        throw new \InvalidArgumentException(t('invalid_invitation'));
+                    }
+                    $user = $userRepository->createUser($email, $password, emailVerified: true, language: locale(), dyslexicMode: dyslexicMode());
+                    (new MembershipRepository($connection))->addMember((string) $consumed['promotion_id'], $user['id']);
+                    $connection->commit();
+                } catch (\Throwable $e) {
+                    $connection->rollBack();
+                    throw $e;
                 }
-                exit;
+                $logRepository->logRegister(true, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
+                sendUserEmail($userRepository->getUserDetails($user['id']), 'welcome', ['email' => html_entity_decode($email, ENT_QUOTES, 'UTF-8')]);
+                header("Location: login.php?registered=1");
+            } else {
+                $user = $userRepository->createUser($email, $password, language: locale(), dyslexicMode: dyslexicMode());
+                $logRepository->logRegister(true, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
+                $activationLink = rtrim(APP_BASE_URL, '/') . '/activate.php?token=' . urlencode((string) $user['activation_token']);
+                sendUserEmail($userRepository->getUserDetails($user['id']), 'activate_account',
+                    ['email' => html_entity_decode($email, ENT_QUOTES, 'UTF-8'), 'link' => $activationLink]);
+                header("Location: login.php?registered=2");
             }
+            exit;
         } catch (\InvalidArgumentException $e) {
             $logRepository->logRegister(false, html_entity_decode($email, ENT_QUOTES, 'UTF-8'));
             $error = $e->getMessage();
@@ -153,6 +171,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <title><?= t('register') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light d-flex align-items-start min-vh-100 py-4">
 <div class="container">

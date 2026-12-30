@@ -1,6 +1,12 @@
+x-seaweed: &seaweed
+  image: chrislusf/seaweedfs:${SEAWEEDFS_TAG:-4.57}
+  restart: unless-stopped
+  networks:
+    - storage_network
+
 services:
   mariadb:
-    image: mariadb:12
+    image: mariadb:12.3
     container_name: campusdrive_mariadb
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
@@ -12,42 +18,93 @@ services:
       - mariadb_data:/var/lib/mysql
       - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     networks:
-        - campusdrive_network
+      - campusdrive_network
 
   php:
     build: .
     container_name: campusdrive_php
     ports:
-      - "8080:80"
+      # Only this machine by default. Docker bypasses the host's own firewall (ufw): see HTTP_BIND in .env.example.
+      - "${HTTP_BIND:-127.0.0.1}:8080:80"
     volumes:
       - ./app:/var/www/html
       - uploads_data:/var/www/uploads
     depends_on:
       - mariadb
+      - seaweed-s3
     environment:
       MYSQL_HOST: ${MYSQL_HOST:-mariadb}
       MYSQL_DATABASE: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}
       MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
       MAIL_HOST: ${MAIL_HOST:?Set MAIL_HOST in .env}
+      MAIL_PORT: ${MAIL_PORT:-}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-}
+      MAIL_AUTH: ${MAIL_AUTH:-}
       MAIL_USERNAME: ${MAIL_USERNAME:?Set MAIL_USERNAME in .env}
       MAIL_PASSWORD: ${MAIL_PASSWORD:?Set MAIL_PASSWORD in .env}
       MAIL_FROM: ${MAIL_FROM:?Set MAIL_FROM in .env}
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-CampusDrive}
       APP_BASE_URL: ${APP_BASE_URL:-https://campusdrive.fr}
-      UNIVERSITY_EMAIL_DOMAINS: ${UNIVERSITY_EMAIL_DOMAINS:-}
-      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      MFA_KEY: ${MFA_KEY:?Set MFA_KEY in .env}
       UPLOAD_DIR: ${UPLOAD_DIR:-}
+      PROMOTION_STORAGE_LIMIT_MB: ${PROMOTION_STORAGE_LIMIT_MB:-}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       BEHIND_CLOUDFLARE: ${BEHIND_CLOUDFLARE:-}
+      COMPOSER_NO_DEV: ${COMPOSER_NO_DEV:-0}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://seaweed-s3:8333}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET_FILES: ${S3_BUCKET_FILES:-campusdrive-files}
+      S3_BUCKET_QUARANTINE: ${S3_BUCKET_QUARANTINE:-campusdrive-quarantine}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      S3_USE_PATH_STYLE: ${S3_USE_PATH_STYLE:-true}
+    restart: unless-stopped
+    networks:
+      - campusdrive_network
+      - s3_network
+
+  worker:
+    build: .
+    container_name: campusdrive_worker
+    command: ["php", "scripts/worker.php"]
+    volumes:
+      - ./app:/var/www/html
+    depends_on:
+      - mariadb
+      - seaweed-s3
+      - clamav
+    environment:
+      SKIP_COMPOSER_INSTALL: "1"
+      MYSQL_HOST: ${MYSQL_HOST:-mariadb}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}
+      MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      MAIL_HOST: ${MAIL_HOST:?Set MAIL_HOST in .env}
+      MAIL_PORT: ${MAIL_PORT:-}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-}
+      MAIL_AUTH: ${MAIL_AUTH:-}
+      MAIL_USERNAME: ${MAIL_USERNAME:?Set MAIL_USERNAME in .env}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:?Set MAIL_PASSWORD in .env}
+      MAIL_FROM: ${MAIL_FROM:?Set MAIL_FROM in .env}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-CampusDrive}
+      APP_BASE_URL: ${APP_BASE_URL:-https://campusdrive.fr}
       CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
       CLAMAV_PORT: ${CLAMAV_PORT:-3310}
       CLAMAV_TIMEOUT: ${CLAMAV_TIMEOUT:-45}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://seaweed-s3:8333}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET_FILES: ${S3_BUCKET_FILES:-campusdrive-files}
+      S3_BUCKET_QUARANTINE: ${S3_BUCKET_QUARANTINE:-campusdrive-quarantine}
+      S3_ACCESS_KEY: ${S3_WORKER_ACCESS_KEY:?Set S3_WORKER_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_WORKER_SECRET_KEY:?Set S3_WORKER_SECRET_KEY in .env}
+      S3_USE_PATH_STYLE: ${S3_USE_PATH_STYLE:-true}
     restart: unless-stopped
     networks:
-        - campusdrive_network
-        - scanner_network
+      - campusdrive_network
+      - scanner_network
+      - s3_network
 
   clamav:
     image: clamav/clamav:1.4_base
@@ -66,13 +123,150 @@ services:
     networks:
       - scanner_network
 
+  seaweed-master:
+    <<: *seaweed
+    command: >
+      master
+      -ip=seaweed-master
+      -ip.bind=0.0.0.0
+      -mdir=/data
+      -volumeSizeLimitMB=1024
+    volumes:
+      - seaweed_master_data:/data
+
+  seaweed-volume:
+    <<: *seaweed
+    command: >
+      volume
+      -mserver=seaweed-master:9333
+      -ip=seaweed-volume
+      -ip.bind=0.0.0.0
+      -port=8080
+      -dir=/data
+      -max=0
+    volumes:
+      - seaweed_volume_data:/data
+    depends_on:
+      - seaweed-master
+
+  seaweed-filer:
+    <<: *seaweed
+    command: >
+      filer
+      -master=seaweed-master:9333
+      -ip=seaweed-filer
+      -ip.bind=0.0.0.0
+      -defaultStoreDir=/data/filerldb2
+    volumes:
+      - seaweed_filer_data:/data
+    depends_on:
+      - seaweed-master
+      - seaweed-volume
+
+  # The S3 identities are generated from .env at startup, so the keys live in one place.
+  #   web    : writes to quarantine, reads clean files (the PHP container)
+  #   worker : reads and writes both buckets (scan, promotion, deletion)
+  #   admin  : only used by seaweed-init to create the buckets
+  # It is the only storage service the application can reach.
+  seaweed-s3:
+    <<: *seaweed
+    networks:
+      - storage_network
+      - s3_network
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      S3_WORKER_ACCESS_KEY: ${S3_WORKER_ACCESS_KEY:?Set S3_WORKER_ACCESS_KEY in .env}
+      S3_WORKER_SECRET_KEY: ${S3_WORKER_SECRET_KEY:?Set S3_WORKER_SECRET_KEY in .env}
+      S3_ADMIN_ACCESS_KEY: ${S3_ADMIN_ACCESS_KEY:?Set S3_ADMIN_ACCESS_KEY in .env}
+      S3_ADMIN_SECRET_KEY: ${S3_ADMIN_SECRET_KEY:?Set S3_ADMIN_SECRET_KEY in .env}
+      S3_BUCKET_FILES: ${S3_BUCKET_FILES:-campusdrive-files}
+      S3_BUCKET_QUARANTINE: ${S3_BUCKET_QUARANTINE:-campusdrive-quarantine}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        cat > /tmp/s3.json <<EOF
+        {"identities":[
+          {"name":"web","credentials":[{"accessKey":"$$S3_ACCESS_KEY","secretKey":"$$S3_SECRET_KEY"}],
+           "actions":["Write:$$S3_BUCKET_QUARANTINE","Read:$$S3_BUCKET_FILES"]},
+          {"name":"worker","credentials":[{"accessKey":"$$S3_WORKER_ACCESS_KEY","secretKey":"$$S3_WORKER_SECRET_KEY"}],
+           "actions":["Read:$$S3_BUCKET_QUARANTINE","Write:$$S3_BUCKET_QUARANTINE","List:$$S3_BUCKET_QUARANTINE",
+                      "Read:$$S3_BUCKET_FILES","Write:$$S3_BUCKET_FILES","List:$$S3_BUCKET_FILES"]},
+          {"name":"admin","credentials":[{"accessKey":"$$S3_ADMIN_ACCESS_KEY","secretKey":"$$S3_ADMIN_SECRET_KEY"}],
+           "actions":["Admin","Read","Write","List","Tagging"]}
+        ]}
+        EOF
+        exec weed s3 -filer=seaweed-filer:8888 -ip.bind=0.0.0.0 -port=8333 -config=/tmp/s3.json
+    depends_on:
+      - seaweed-filer
+
+  # Create the bucket on startup if it doesn't exist, then stop.
+  seaweed-init:
+    image: amazon/aws-cli:2.43.5
+    restart: "no"
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ADMIN_ACCESS_KEY:?Set S3_ADMIN_ACCESS_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_ADMIN_SECRET_KEY:?Set S3_ADMIN_SECRET_KEY in .env}
+      AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET_FILES: ${S3_BUCKET_FILES:-campusdrive-files}
+      S3_BUCKET_QUARANTINE: ${S3_BUCKET_QUARANTINE:-campusdrive-quarantine}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for b in "$$S3_BUCKET_FILES" "$$S3_BUCKET_QUARANTINE"; do
+          ok=0
+          for i in $$(seq 1 30); do
+            aws --endpoint-url http://seaweed-s3:8333 s3api head-bucket --bucket "$$b" 2>/dev/null && ok=1 && break
+            aws --endpoint-url http://seaweed-s3:8333 s3api create-bucket --bucket "$$b" 2>/dev/null && ok=1 && break
+            sleep 2
+          done
+          [ "$$ok" = 1 ] || { echo "Unable to create bucket $$b" >&2; exit 1; }
+        done
+        echo "Buckets ready: $$S3_BUCKET_FILES, $$S3_BUCKET_QUARANTINE"
+    depends_on:
+      - seaweed-s3
+    networks:
+      - s3_network
+
+  # The wiki (docs/): static files on their own network, without access to the rest. Only started when the
+  # "docs" profile is enabled: COMPOSE_PROFILES=docs in .env.
+  docs:
+    build: ./docs
+    container_name: campusdrive_docs
+    profiles: [docs]
+    ports:
+      - "${HTTP_BIND:-127.0.0.1}:${DOCS_PORT:-8081}:8080"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - docs_network
+
 volumes:
   mariadb_data:
   uploads_data:
   clamav_data:
+  seaweed_master_data:
+  seaweed_volume_data:
+  seaweed_filer_data:
 
 networks:
-    campusdrive_network:
-      driver: bridge
-    scanner_network:
-      driver: bridge
+  campusdrive_network:
+    driver: bridge
+  scanner_network:
+    driver: bridge
+  docs_network:
+    driver: bridge
+  # Between the application and the S3 gateway, which checks the access keys.
+  s3_network:
+    driver: bridge
+    internal: true
+  # Master, volume and filer answer without any key: only the seaweed-* services join this network.
+  storage_network:
+    driver: bridge
+    internal: true

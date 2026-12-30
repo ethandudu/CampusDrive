@@ -55,6 +55,7 @@ $hasFilters = $filters['search'] !== '' || $filters['action'] !== '' || $filters
     <title><?= t('admin_logs') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light">
 <?php require 'utils/admin_header.php'; ?>
@@ -99,11 +100,12 @@ $hasFilters = $filters['search'] !== '' || $filters['action'] !== '' || $filters
                     <th scope="col"><?= t('action') ?></th>
                     <th scope="col"><?= t('status') ?></th>
                     <th scope="col"><?= t('admin_logs_ip') ?></th>
+                    <th scope="col"><?= t('admin_logs_details') ?></th>
                 </tr></thead>
                 <tbody>
                 <?php foreach ($entries as $entry): ?>
                     <tr>
-                        <td class="text-nowrap"><?= adminLogEscape((string) $entry['created_at']) ?></td>
+                        <td class="text-nowrap"><?= adminLogEscape(displayDate((string) $entry['created_at'], 'd/m/Y H:i:s')) ?></td>
                         <td>
                             <?php if ($entry['user_email'] !== null && $entry['user_email'] !== ''): ?>
                                 <?= adminLogEscape(html_entity_decode($entry['user_email'], ENT_QUOTES, 'UTF-8')) ?>
@@ -118,10 +120,11 @@ $hasFilters = $filters['search'] !== '' || $filters['action'] !== '' || $filters
                             <?php endif; ?>
                         </td>
                         <td class="text-nowrap"><?= adminLogEscape((string) $entry['ip_address']) ?></td>
+                        <td class="small"><?= $entry['details'] !== null ? adminLogEscape((string) $entry['details']) : '' ?></td>
                     </tr>
                 <?php endforeach; ?>
                 <?php if (!$entries): ?>
-                    <tr><td colspan="5" class="text-center text-muted py-4"><?= t('admin_logs_none') ?></td></tr>
+                    <tr><td colspan="6" class="text-center text-muted py-4"><?= t('admin_logs_none') ?></td></tr>
                 <?php endif; ?>
                 </tbody>
             </table>
@@ -135,5 +138,6 @@ $hasFilters = $filters['search'] !== '' || $filters['action'] !== '' || $filters
         </nav>
     <?php endif; ?>
 </main>
+<script src="assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

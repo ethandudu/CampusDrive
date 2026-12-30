@@ -3,14 +3,19 @@
     "description": "CampusDrive application",
     "type": "project",
     "license": "AGPL-3.0",
-    "version": "1.5.0",
+    "version": "2.0.0",
     "require": {
         "php": ">=8.5",
-        "phpmailer/phpmailer": "^7.1",
-        "twbs/bootstrap": "5.3.8",
+        "phpmailer/phpmailer": "^7.5.3",
+        "twbs/bootstrap": "^5.3.9",
+        "aws/aws-sdk-php": "^3.0",
         "ext-fileinfo": "*",
         "ext-pdo": "*",
-        "ext-mbstring": "*"
+        "ext-mbstring": "*",
+        "robthree/twofactorauth": "^3.0",
+        "chillerlan/php-qrcode": "^6.0",
+        "ext-sodium": "*",
+        "web-auth/webauthn-lib": "^5.2"
     },
     "config": {
         "optimize-autoloader": true
@@ -20,7 +25,8 @@
             "CampusDrive\\Infrastructure\\Database\\": "src/Infrastructure/Database/",
             "CampusDrive\\Infrastructure\\Security\\": "src/Infrastructure/Security/",
             "CampusDrive\\Infrastructure\\Session\\": "src/Infrastructure/Session/",
-            "CampusDrive\\Infrastructure\\Storage\\": "src/Infrastructure/Storage/"
+            "CampusDrive\\Infrastructure\\Storage\\": "src/Infrastructure/Storage/",
+            "CampusDrive\\Infrastructure\\Queue\\": "src/Infrastructure/Queue/"
         }
     },
     "autoload-dev": {

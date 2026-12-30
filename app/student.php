@@ -1,18 +1,24 @@
 <?php
+use CampusDrive\Infrastructure\Database\DatabaseConnection;
 use CampusDrive\Infrastructure\Database\FileRepository;
 use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\SettingsRepository;
-use CampusDrive\Infrastructure\Security\ClamAvScanner;
-use CampusDrive\Infrastructure\Storage\ScannedUpload;
-use CampusDrive\Infrastructure\Storage\UploadStorage;
+use CampusDrive\Infrastructure\Queue\DatabaseJobQueue;
+use CampusDrive\Infrastructure\Storage\S3FileStorage;
+use CampusDrive\Infrastructure\Storage\StorageException;
+use CampusDrive\Infrastructure\Storage\UploadLimitException;
+use CampusDrive\Infrastructure\Storage\UploadService;
 
 require_once 'utils/db.php';
 
 $promotionRepository = new PromotionRepository();
 $fileRepository = new FileRepository();
 require_once 'utils/session.php';
+require_once 'utils/access.php';
 require_once 'utils/i18n.php';
+require_once 'utils/input.php';
+require_once 'utils/storage.php';
 
 if (!isset($_SESSION['user_id'])) {
     header('Location: login.php');
@@ -23,34 +29,39 @@ if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 
-if (!$_SESSION['promotion_id']) {
-    header('Location: settings.php');
+// The promotion comes from the request, never from the session: ?promotion= for the page and its JSON
+// requests, the hidden promotion_id field for an upload. Without one, open the user's home page.
+// PHP drops every field of a request above post_max_size: a file too large is recognised by its empty form, and
+// the promotion is then the one of the form's address.
+$uploadTooLarge = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && $_POST === [] && $_FILES === [] && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0;
+$requestedPromotion = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$uploadTooLarge ? ($_POST['promotion_id'] ?? null) : ($_GET['promotion'] ?? null);
+if ($requestedPromotion === null) {
+    header('Location: ' . userHomePage((string) $_SESSION['user_id'], (string) $_SESSION['role']));
     exit;
 }
+$access = requirePromotionMember($requestedPromotion);
+$promotion = $access['promotion'];
+$promotionRole = $access['role'];
 
 $user_id = $_SESSION['user_id'];
-$promo_id = $_SESSION['promotion_id'];
+$promo_id = (string) $promotion['id'];
+$promotionQuery = '?promotion=' . urlencode($promo_id);
 $message = ''; $error = '';
 
-if ($promotionRepository->getPromotionStatus($promo_id) == 'pending') {
-    header('Location: settings.php?error=promotion_inactive');
-    exit;
-}
-
 if (isset($_GET['search'])) {
-    $term = trim((string) $_GET['search']);
+    $term = trim(inputString($_GET, 'search'));
     header('Content-Type: application/json');
     echo json_encode($term === '' ? ['folders' => [], 'files' => []] : [
-        'folders' => $fileRepository->searchFolders($term, $promo_id),
-        'files' => $fileRepository->searchFiles($term, $promo_id),
+            'folders' => $fileRepository->searchFolders($term, $promo_id),
+            'files' => $fileRepository->searchFiles($term, $promo_id),
     ]);
     exit;
 }
 
 if (isset($_GET['folderId'])) {
-    $folder_id = ($_GET['folderId']) && $_GET['folderId'] !== 'null' && $_GET['folderId'] !== ''
-        ? $_GET['folderId']
-        : null;
+    $folder_id = !in_array(inputString($_GET, 'folderId'), ['', '0', 'null'], true)
+            ? $_GET['folderId']
+            : null;
     $folder_details = $fileRepository->getPromotionFolderFiles($folder_id, $promo_id);
 
     header('Content-Type: application/json');
@@ -59,44 +70,64 @@ if (isset($_GET['folderId'])) {
 }
 
 
+// Announcements are stored already HTML-encoded: escaping them again keeps the page safe even if one was stored as is.
+$escapeStored = static fn(string $value): string => htmlspecialchars(html_entity_decode($value, ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8');
 $settingsRepository = new SettingsRepository();
 $adminAnnouncement = $settingsRepository->getEnabledAnnouncement();
 $announcement_storage_key = $adminAnnouncement === null
-    ? null
-    : 'campusdrive_announcement_' . $user_id . '_' . hash('sha256', $adminAnnouncement);
+        ? null
+        : 'campusdrive_announcement_' . $user_id . '_' . hash('sha256', $adminAnnouncement);
 
 $studentAnnouncement = $promotionRepository->getEnabledAnnouncement($promo_id);
 $studentAnnouncement_storage_key = $studentAnnouncement === null
-    ? null
-    : 'campusdrive_student_announcement_' . $user_id . '_' . hash('sha256', $studentAnnouncement);
+        ? null
+        : 'campusdrive_student_announcement_' . $user_id . '_' . hash('sha256', $studentAnnouncement);
+
+if (isset($_GET['cancelled'])) {
+    $message = t('upload_cancelled');
+}
+
+// Withdraw a file of this student that is still pending
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && inputString($_POST, 'action') === 'cancel_upload') {
+    if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+        die(t('security_error'));
+    }
+    $cancelled = $fileRepository->cancelPendingFile((string) $user_id, $promo_id, inputString($_POST, 'file_id'));
+    (new LogRepository())->log('file_upload_cancelled', $cancelled, (string) $user_id);
+    if ($cancelled) {
+        header('Location: student.php' . $promotionQuery . '&cancelled=1');
+        exit;
+    }
+    $error = t('upload_cancel_failed');
+}
 
 // Upload file handling
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
-    if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
     }
     $file = $_FILES['file_upload'];
-    $folder_id = isset($_POST['folder_id']) && $_POST['folder_id'] !== '' && $_POST['folder_id'] !== 'null'
-        ? $_POST['folder_id']
-        : null;
-    $display_name = isset($_POST['file_name']) && trim($_POST['file_name']) !== ''
-        ? trim($_POST['file_name'])
-        : $file['name'];
+    $folder_id = !in_array(inputString($_POST, 'folder_id'), ['', 'null'], true)
+            ? $_POST['folder_id']
+            : null;
+    $display_name = trim(inputString($_POST, 'file_name')) !== ''
+            ? trim($_POST['file_name'])
+            : $file['name'];
 
     if ($file['error'] === UPLOAD_ERR_OK) {
         $allowed_types = [
-            'application/pdf' => 'pdf',
-            'image/jpeg'      => 'jpg',
-            'image/png'       => 'png',
-            'image/gif'       => 'gif',
-            'video/mp4'       => 'mp4',
-            'video/webm'      => 'webm',
-            'application/msword' => 'doc',
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
-            'application/vnd.ms-excel' => 'xls',
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
-            'application/vnd.ms-powerpoint' => 'ppt',
-            'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
+                'application/pdf' => 'pdf',
+                'image/jpeg'      => 'jpg',
+                'image/png'       => 'png',
+                'image/gif'       => 'gif',
+                'video/mp4'       => 'mp4',
+                'video/webm'      => 'webm',
+                'application/msword' => 'doc',
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
+                'application/vnd.ms-excel' => 'xls',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
+                'application/vnd.ms-powerpoint' => 'ppt',
+                'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
         ];
 
         $finfo = finfo_open(FILEINFO_MIME_TYPE);
@@ -104,35 +135,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
 
         if (array_key_exists($mime_type, $allowed_types)) {
             try {
-                $scanner = ClamAvScanner::fromEnvironment();
-            } catch (RuntimeException $exception) {
-                error_log('Upload antivirus configuration failed: ' . $exception->getMessage());
-                $scanner = null;
-            }
-            if ($scanner === null) {
-                $result = 'scan_error';
-            } else {
-                $upload = new ScannedUpload($scanner, new UploadStorage());
-                $result = $upload->save(
-                    $file['tmp_name'],
-                    $allowed_types[$mime_type],
-                    fn (string $stored_name): bool => $fileRepository->createFileRecord(
-                        $user_id,
-                        $promo_id,
-                        $display_name,
-                        $stored_name,
-                        $mime_type,
-                        $folder_id
-                    )
+                // The scan is done later by the worker: the request only stores the file in quarantine.
+                $uploadService = new UploadService(
+                        DatabaseConnection::getConnection(),
+                        S3FileStorage::fromConstants(),
+                        new DatabaseJobQueue(),
+                        promotionStorageLimit()
                 );
+                $uploadService->submit(
+                        $file['tmp_name'],
+                        $allowed_types[$mime_type],
+                        $mime_type,
+                        (string) $user_id,
+                        (string) $promo_id,
+                        $display_name,
+                        $folder_id
+                );
+                $result = 'queued';
+            } catch (InvalidArgumentException) {
+                $result = 'invalid_folder';
+            } catch (UploadLimitException $exception) {
+                $result = $exception->getMessage();
+            } catch (StorageException | PDOException $exception) {
+                error_log('Upload failed: ' . $exception::class);
+                $result = 'save_error';
             }
-            (new LogRepository())->logFileUpload($result === 'uploaded', (string) $user_id);
-            if ($result === 'uploaded') {
-                $message = t('file_uploaded');
-            } elseif ($result === 'flagged') {
-                $error = t('file_scan_flagged');
-            } elseif ($result === 'scan_error') {
-                $error = t('file_scan_error');
+            (new LogRepository())->logFileUpload($result === 'queued', (string) $user_id);
+            if ($result === 'queued') {
+                $message = t('file_upload_queued');
+            } elseif ($result === 'invalid_folder') {
+                $error = t('file_upload_error');
+            } elseif (in_array($result, ['upload_pending_limit', 'upload_daily_limit'], true)) {
+                $error = t($result, [
+                        'files' => UploadService::MAX_PENDING_FILES,
+                        'megabytes' => intdiv(UploadService::MAX_DAILY_BYTES, 1024 * 1024),
+                ]);
+            } elseif ($result === 'upload_promotion_limit') {
+                $error = t('upload_promotion_limit', ['limit' => formatStorage((int) promotionStorageLimit())]);
             } else {
                 $error = t('file_save_error');
             }
@@ -140,13 +179,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['file_upload'])) {
             (new LogRepository())->logFileUpload(false, (string) $user_id);
             $error = t('file_type_error');
         }
+    } elseif ($file['error'] === UPLOAD_ERR_INI_SIZE) {
+        $uploadTooLarge = true;
     } else {
         (new LogRepository())->logFileUpload(false, (string) $user_id);
         $error = t('file_upload_error');
     }
 }
+$maxUploadBytes = ini_parse_quantity((string) ini_get('upload_max_filesize'));
+$tooLargeMessage = t('upload_too_large', ['limit' => formatStorage($maxUploadBytes)]);
+if ($uploadTooLarge) {
+    (new LogRepository())->logFileUpload(false, (string) $user_id);
+    $error = $tooLargeMessage;
+}
 
-$my_pending_files = $fileRepository->getUserPendingFiles($user_id);
+$my_pending_files = $fileRepository->getUserPendingFiles((string) $user_id, $promo_id);
 if (!$my_pending_files) {
     $count_pending = 0;
     $my_pending_files = [['original_name' => t('no_pending_uploads')]];
@@ -161,36 +208,21 @@ if (!$my_pending_files) {
     <title><?= t('student_area') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light">
-<nav class="navbar navbar-dark bg-primary mb-4 shadow">
-    <div class="container">
-        <span class="navbar-brand mb-0 h1"><?= t('student_area') ?></span>
-        <img src="assets/img/campusdrivewhite.webp" alt="Logo" class="img-fluid" style="max-height: 50px;">
-        <div>
-            <a href="student.php" class="btn btn-light btn-sm me-2"><?= t('home') ?></a>
-            <?php if ($_SESSION['role'] === 'ambassador'): ?>
-                <a href="ambassador.php" class="btn btn-outline-light btn-sm me-2"><?= t('ambassador_area') ?></a>
-            <?php endif; ?>
-            <a href="settings.php" class="btn btn-outline-light btn-sm me-2"><?= t('settings') ?></a>
-            <form method="POST" action="logout.php" class="d-inline">
-                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                <button type="submit" class="btn btn-outline-danger btn-sm"><?= t('logout') ?></button>
-            </form>
-        </div>
-    </div>
-</nav>
+<?php $headerPage = 'student'; $headerPromotion = $promotion; $headerRole = $promotionRole; require 'utils/app_header.php'; ?>
 
 <div class="container">
     <?php if ($adminAnnouncement !== null): ?>
         <div id="announcement" class="alert alert-info alert-dismissible d-none" role="status">
-            <strong><?= t('announcement') ?>:</strong> <?= $adminAnnouncement ?>
+            <strong><?= t('announcement') ?>:</strong> <?= $escapeStored($adminAnnouncement) ?>
             <button id="dismissAnnouncement" type="button" class="btn-close" data-bs-dismiss="alert" aria-label="<?= t('close') ?>"></button>
         </div>
     <?php endif; ?>
     <?php if ($studentAnnouncement !== null): ?>
         <div id="studentAnnouncement" class="alert alert-info alert-dismissible d-none" role="status">
-            <strong><?= t('ambassador_announcement') ?>:</strong> <?= $studentAnnouncement?>
+            <strong><?= t('ambassador_announcement') ?>:</strong> <?= $escapeStored($studentAnnouncement) ?>
             <button id="dismissStudentAnnouncement" type="button" class="btn-close" data-bs-dismiss="alert" aria-label="<?= t('close') ?>"></button>
         </div>
     <?php endif; ?>
@@ -208,10 +240,28 @@ if (!$my_pending_files) {
                     <div class="accordion-body">
                         <ul class="list-group list-group-flush">
                             <?php foreach ($my_pending_files as $p_file): ?>
-                            <li class="list-group-item d-flex justify-content-between align-items-center">
-                                <small class="text-truncate"><?php echo htmlspecialchars($p_file['original_name']) ?></small>
-                                <span class="badge bg-secondary"><?php echo t('pending') ?></span>
-                            </li>
+                                <li class="list-group-item d-flex justify-content-between align-items-center">
+                                    <small class="text-truncate"><?php echo htmlspecialchars($p_file['original_name']) ?></small>
+                                    <?php
+                                    $processing = $p_file['processing_status'] ?? null;
+                                    $badgeClass = match ($processing) {
+                                        'infected', 'failed' => 'bg-danger',
+                                        'uploaded', 'scanning' => 'bg-info text-dark',
+                                        default => 'bg-secondary',
+                                    };
+                                    ?>
+                                    <span class="d-flex align-items-center gap-2 flex-shrink-0">
+                                        <span class="badge <?= $badgeClass ?>"><?= $processing !== null ? t('processing_' . $processing) : t('pending') ?></span>
+                                        <?php if (isset($p_file['id'])): ?>
+                                            <form method="POST" action="student.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" class="m-0">
+                                                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                                                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promo_id, ENT_QUOTES, 'UTF-8') ?>">
+                                                <input type="hidden" name="file_id" value="<?= htmlspecialchars((string) $p_file['id'], ENT_QUOTES, 'UTF-8') ?>">
+                                                <button type="submit" name="action" value="cancel_upload" class="btn btn-sm btn-outline-danger" onclick="return confirm(<?= htmlspecialchars(json_encode(t('cancel_upload_confirmation')), ENT_QUOTES, 'UTF-8') ?>);"><?= t('cancel') ?></button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </span>
+                                </li>
                             <?php endforeach; ?>
                         </ul>
                     </div>
@@ -253,8 +303,9 @@ if (!$my_pending_files) {
 <div class="modal fade" id="uploadFileModal" tabindex="-1" aria-labelledby="uploadFileModalLabel" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
-            <form method="POST" enctype="multipart/form-data">
+            <form method="POST" action="student.php<?= htmlspecialchars($promotionQuery, ENT_QUOTES, 'UTF-8') ?>" enctype="multipart/form-data">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                <input type="hidden" name="promotion_id" value="<?= htmlspecialchars($promo_id, ENT_QUOTES, 'UTF-8') ?>">
                 <div class="modal-header">
                     <h5 class="modal-title" id="uploadFileModalLabel"><?= t('share_document') ?></h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= t('cancel') ?>"></button>
@@ -262,7 +313,8 @@ if (!$my_pending_files) {
                 <div class="modal-body">
                     <div class="mb-3">
                         <label class="form-label"><?= t('select_file') ?></label>
-                        <input type="file" class="form-control" name="file_upload" id="uploadFileInput" required accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.gif,.mp4,.webm">
+                        <input type="file" class="form-control" name="file_upload" id="uploadFileInput" required accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.gif,.mp4,.webm" data-max-bytes="<?= $maxUploadBytes ?>" aria-describedby="uploadFileTooLarge">
+                        <div class="invalid-feedback" id="uploadFileTooLarge"><?= htmlspecialchars($tooLargeMessage, ENT_QUOTES, 'UTF-8') ?></div>
                         <div class="form-text"><?= t('formats') ?></div>
                     </div>
                     <div class="mb-3">
@@ -283,17 +335,18 @@ if (!$my_pending_files) {
 <script src="assets/js/table-sort.js"></script>
 <script>
     const locale = <?= json_encode(locale()) ?>;
+    const promotionId = <?= json_encode($promo_id, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const folderStorageKey = <?= json_encode('student_current_folder_' . $promo_id, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const announcementStorageKey = <?= json_encode($announcement_storage_key, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const studentAnnouncementStorageKey = <?= json_encode($studentAnnouncement_storage_key, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const labels = <?= json_encode([
-        'back' => t('back'),
-        'view' => t('view'),
-        'emptyFolder' => t('empty_folder'),
-        'root' => t('root'),
-        'error' => t('generic_error'),
-        'noResults' => t('no_results'),
-        'searchResults' => t('search_results'),
+            'back' => t('back'),
+            'view' => t('view'),
+            'emptyFolder' => t('empty_folder'),
+            'root' => t('root'),
+            'error' => t('generic_error'),
+            'noResults' => t('no_results'),
+            'searchResults' => t('search_results'),
     ]) ?>;
 
     const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -304,9 +357,15 @@ if (!$my_pending_files) {
         textarea.innerHTML = String(value ?? '');
         return textarea.value;
     };
+    // Folder names and paths are stored already HTML-encoded (see FileRepository::createFolder): escaping them again
+    // here keeps the page safe even if one was stored as is.
+    const escapeStored = value => escapeHtml(decodeHtmlEntities(value));
 
+    // The server sends UTC dates without a time zone ("2026-01-31 12:00:00"), which the browser would read as local time.
+    const parseUtc = value => new Date(`${value.replace(' ', 'T')}Z`);
+    const formatDate = value => parseUtc(value).toLocaleString(locale, {timeZone: <?= json_encode(displayTimeZone()) ?>});
     const timestamp = value => {
-        const time = value ? new Date(value).getTime() : NaN;
+        const time = value ? parseUtc(value).getTime() : NaN;
         return Number.isNaN(time) ? '' : time;
     };
 
@@ -333,7 +392,7 @@ if (!$my_pending_files) {
         sessionStorage.setItem(folderStorageKey, folderId === null || folderId === undefined ? 'null' : folderId);
         document.querySelector('#uploadFolderIdInput').value = folderId === null || folderId === undefined ? '' : folderId;
 
-        fetch(`student.php?folderId=${encodeURIComponent(folderId)}`)
+        fetch(`student.php?promotion=${encodeURIComponent(promotionId)}&folderId=${encodeURIComponent(folderId)}`)
             .then(response => response.json())
             .then(data => {
                 const rows = [];
@@ -358,17 +417,16 @@ if (!$my_pending_files) {
 
                 if (data.folders && data.folders.length) {
                     hasContent = true;
-                    // Folder names are stored already HTML-encoded (see FileRepository::createFolder).
                     data.folders.forEach(folder => {
                         rows.push(`
                             <tr data-sort-group="0">
-                                <td data-sort-value="${escapeHtml(decodeHtmlEntities(folder.name))}">
+                                <td data-sort-value="${escapeStored(folder.name)}">
                                     <button class="btn btn-sm btn-link p-0 text-decoration-none fw-bold" data-folder-id="${escapeHtml(folder.id)}">
-                                        📁 ${folder.name}
+                                        📁 ${escapeStored(folder.name)}
                                     </button>
                                 </td>
                                 <td>${Number(folder.file_count) || 0}</td>
-                                <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? new Date(folder.created_at).toLocaleString(locale) : ''}</td>
+                                <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? formatDate(folder.created_at) : ''}</td>
                                 <td></td>
                             </tr>
                         `);
@@ -382,7 +440,7 @@ if (!$my_pending_files) {
                             <tr data-sort-group="1">
                                 <td data-sort-value="${escapeHtml(file.original_name)}">📄 ${escapeHtml(file.original_name)}</td>
                                 <td></td>
-                                <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? new Date(file.created_at).toLocaleString(locale) : ''}</td>
+                                <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? formatDate(file.created_at) : ''}</td>
                                 <td><a href="view.php?id=${escapeHtml(encodeURIComponent(file.id))}" target="_blank" class="btn btn-sm btn-outline-info">${labels.view}</a></td>
                             </tr>
                         `);
@@ -408,27 +466,27 @@ if (!$my_pending_files) {
             return;
         }
 
-        fetch(`student.php?search=${encodeURIComponent(term)}`)
+        fetch(`student.php?promotion=${encodeURIComponent(promotionId)}&search=${encodeURIComponent(term)}`)
             .then(response => response.json())
             .then(({folders = [], files = []}) => {
                 const rows = folders.map(folder => `
                     <tr data-sort-group="0">
-                        <td data-sort-value="${escapeHtml(decodeHtmlEntities(folder.name))}">
-                            <div class="small text-muted">${folder.path}</div>
+                        <td data-sort-value="${escapeStored(folder.name)}">
+                            <div class="small text-muted">${escapeStored(folder.path)}</div>
                             <button class="btn btn-sm btn-link p-0 text-decoration-none fw-bold" data-folder-id="${escapeHtml(folder.id)}">
-                                📁 ${folder.name}
+                                📁 ${escapeStored(folder.name)}
                             </button>
                         </td>
                         <td>${Number(folder.file_count) || 0}</td>
-                        <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? new Date(folder.created_at).toLocaleString(locale) : ''}</td>
+                        <td data-sort-value="${timestamp(folder.created_at)}">${folder.created_at ? formatDate(folder.created_at) : ''}</td>
                         <td></td>
                     </tr>
                 `);
                 files.forEach(file => rows.push(`
                     <tr data-sort-group="1">
-                        <td data-sort-value="${escapeHtml(file.original_name)}">📄 <div class="small text-muted">${file.path}</div>${escapeHtml(file.original_name)}</td>
+                        <td data-sort-value="${escapeHtml(file.original_name)}">📄 <div class="small text-muted">${escapeStored(file.path)}</div>${escapeHtml(file.original_name)}</td>
                         <td></td>
-                        <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? new Date(file.created_at).toLocaleString(locale) : ''}</td>
+                        <td data-sort-value="${timestamp(file.created_at)}">${file.created_at ? formatDate(file.created_at) : ''}</td>
                         <td><a href="view.php?id=${escapeHtml(encodeURIComponent(file.id))}" target="_blank" class="btn btn-sm btn-outline-info">${labels.view}</a></td>
                     </tr>
                 `));
@@ -463,6 +521,10 @@ if (!$my_pending_files) {
     });
 
     document.querySelector('#uploadFileInput').addEventListener('change', function () {
+        // Told at once rather than after the transfer; the server checks the size too.
+        const tooLarge = this.files.length > 0 && this.files[0].size > Number(this.dataset.maxBytes);
+        this.classList.toggle('is-invalid', tooLarge);
+        this.setCustomValidity(tooLarge ? document.querySelector('#uploadFileTooLarge').textContent : '');
         const nameInput = document.querySelector('#uploadFileNameInput');
         if (this.files.length && !nameInput.value) {
             nameInput.value = this.files[0].name;

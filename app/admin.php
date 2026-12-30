@@ -1,18 +1,19 @@
 <?php
 use CampusDrive\Infrastructure\Database\FileRepository;
+use CampusDrive\Infrastructure\Database\LogRepository;
 use CampusDrive\Infrastructure\Database\PromotionRepository;
 use CampusDrive\Infrastructure\Database\UserRepository;
 
 require_once 'utils/db.php';
 require_once 'utils/session.php';
 require_once 'utils/i18n.php';
+require_once 'utils/input.php';
 
 $userRepository = new UserRepository();
 $promotionRepository = new PromotionRepository();
 $fileRepository = new FileRepository();
 require_once 'utils/mail.php';
-require_once 'utils/emailTemplates/promotion_activated.php';
-require_once 'utils/emailTemplates/promotion_rejected.php';
+require_once 'utils/emails.php';
 
 // Check permissions: only admin can access this page
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
@@ -26,48 +27,51 @@ if (empty($_SESSION['csrf_token'])) {
 
 // approve promotion request
 if (isset($_POST['approve_promo_id'])) {
-    if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
     }
-    $promo_id = $_POST['approve_promo_id'];
+    $promo_id = inputString($_POST, 'approve_promo_id');
     $promo_to_activate = $promotionRepository->getPromotionDetails($promo_id);
 
-    $promotionRepository->updatePromotionStatus($promo_id, 'active');
-
-    if ($promo_to_activate && !empty($promo_to_activate['created_by'])) {
-        $requester = $userRepository->getUserDetails((string) $promo_to_activate['created_by']);
-        if ($requester && !empty($requester['email'])) {
-            $activationEmail = promotionActivatedEmailTemplate($promo_to_activate['name']);
-            (new Mailer())->sendMail($requester['email'], $activationEmail['subject'], $activationEmail['body']);
+    try {
+        $promotionRepository->approvePromotion($promo_id);
+        (new LogRepository())->logChange(LogRepository::ACTION_PROMOTION_APPROVED, (string) $_SESSION['user_id'],
+            ['promotion' => ($promo_to_activate['name'] ?? '') . ' (' . $promo_id . ')']);
+        if ($promo_to_activate && !empty($promo_to_activate['created_by'])) {
+            sendUserEmail($userRepository->getUserDetails((string) $promo_to_activate['created_by']), 'promotion_activated',
+                ['promotion' => html_entity_decode((string) $promo_to_activate['name'], ENT_QUOTES, 'UTF-8')]);
         }
+        $success = t('promotion_activated');
+    } catch (InvalidArgumentException $e) {
+        $error = t($e->getMessage() === 'admin_promotion_without_ambassador' ? 'admin_promotion_without_ambassador' : 'admin_record_missing');
     }
-
-    $success = t('promotion_activated');
 }
 
 // reject promotion request
 if (isset($_POST['reject_promo_id'])) {
-    if (!isset($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
+    if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])) {
         die(t('security_error'));
     }
-    $promo_id = $_POST['reject_promo_id'];
-    $reason = mb_substr(trim((string) ($_POST['reject_message'] ?? '')), 0, 1000);
+    $promo_id = inputString($_POST, 'reject_promo_id');
+    $reason = mb_substr(trim(inputString($_POST, 'reject_message')), 0, 1000);
     $promo_to_reject = $promotionRepository->getPromotionDetails($promo_id);
 
     if ($promo_to_reject && $promo_to_reject['status'] === 'pending'
         && $promotionRepository->deletePendingPromotion($promo_id)) {
+        (new LogRepository())->logChange(LogRepository::ACTION_PROMOTION_REJECTED, (string) $_SESSION['user_id'],
+            ['promotion' => $promo_to_reject['name'] . ' (' . $promo_id . ')']);
         if (!empty($promo_to_reject['created_by'])) {
-            $requester = $userRepository->getUserDetails((string) $promo_to_reject['created_by']);
-            if ($requester && !empty($requester['email'])) {
-                $rejectionEmail = promotionRejectedEmailTemplate($promo_to_reject['name'], $reason);
-                (new Mailer())->sendMail($requester['email'], $rejectionEmail['subject'], $rejectionEmail['body']);
-            }
+            sendUserEmail($userRepository->getUserDetails((string) $promo_to_reject['created_by']), 'promotion_rejected',
+                ['promotion' => html_entity_decode((string) $promo_to_reject['name'], ENT_QUOTES, 'UTF-8'), 'message' => $reason]);
         }
         $success = t('promotion_rejected');
     }
 }
 
 $promotions = $promotionRepository->getPendingPromotions();
+$counts = $promotionRepository->getDashboardCounts();
+$emptyPromotions = $promotionRepository->listEmptyPromotions();
+$plain = static fn(?string $value): string => htmlspecialchars(html_entity_decode((string) $value, ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
 <html lang="<?= locale() ?>">
@@ -76,6 +80,7 @@ $promotions = $promotionRepository->getPendingPromotions();
     <title><?= t('administration') ?> - CampusDrive</title>
     <link href="assets/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="icon" type="image/png" href="assets/favicon.ico">
+    <?= displayStylesheet() ?>
 </head>
 <body class="bg-light">
 <?php require 'utils/admin_header.php'; ?>
@@ -86,6 +91,7 @@ $promotions = $promotionRepository->getPendingPromotions();
         <div>
             <a href="admin_users.php" class="btn btn-secondary"><?= t('manage_users') ?></a>
             <a href="admin_promotions.php" class="btn btn-secondary"><?= t('manage_promotions') ?></a>
+            <a href="admin_universities.php" class="btn btn-secondary"><?= t('manage_universities') ?></a>
             <a href="admin_logs.php" class="btn btn-secondary" data-bs-toggle="modal" data-bs-target="#logsConfirmModal"><?= t('admin_logs') ?></a>
             <a href="admin_settings.php" class="btn btn-secondary"><?= t('global_settings') ?></a>
         </div>
@@ -94,33 +100,38 @@ $promotions = $promotionRepository->getPendingPromotions();
     <?php if (isset($success)): ?>
         <div class="alert alert-success"><?= htmlspecialchars($success) ?></div>
     <?php endif; ?>
+    <?php if (isset($error)): ?>
+        <div class="alert alert-danger"><?= htmlspecialchars($error) ?></div>
+    <?php endif; ?>
+
+    <?php if ($emptyPromotions): ?>
+        <div class="alert alert-warning" id="empty-promotions">
+            <h5 class="alert-heading"><?= t('admin_empty_promotions') ?></h5>
+            <p><?= t('admin_empty_promotions_help') ?></p>
+            <ul class="mb-0">
+                <?php foreach ($emptyPromotions as $promo): ?>
+                    <li>
+                        <a class="alert-link" href="admin_promotion.php?id=<?= urlencode((string) $promo['id']) ?>"><?= $plain($promo['name']) ?></a>
+                        (<?= htmlspecialchars((string) $promo['university_name'], ENT_QUOTES, 'UTF-8') ?>) :
+                        <?= t('admin_empty_promotion_deletion', ['date' => displayDate((string) $promo['deletion_date'], 'd/m/Y'), 'files' => (int) $promo['file_count']]) ?>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        </div>
+    <?php endif; ?>
 
     <div class="row">
 <!--        statistics cards-->
-        <div class="col-md-4 mb-3">
-            <div class="card shadow-sm">
-                <div class="card-body">
-                    <h5 class="card-title"><?= t('total_users') ?></h5>
-                    <p class="card-text fs-4"><?= $userRepository->getTotalUsers() ?></p>
+        <?php foreach ($counts as $key => $count): ?>
+            <div class="col-md-4 col-lg-2 mb-3">
+                <div class="card shadow-sm h-100">
+                    <div class="card-body">
+                        <h5 class="card-title fs-6"><?= t('admin_count_' . $key) ?></h5>
+                        <p class="card-text fs-4" data-count="<?= $key ?>"><?= $count ?></p>
+                    </div>
                 </div>
             </div>
-        </div>
-        <div class="col-md-4 mb-3">
-            <div class="card shadow-sm">
-                <div class="card-body">
-                    <h5 class="card-title"><?= t('total_promotions') ?></h5>
-                    <p class="card-text fs-4"><?= $promotionRepository->getTotalPromotions() ?></p>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-4 mb-3">
-            <div class="card shadow-sm">
-                <div class="card-body">
-                    <h5 class="card-title"><?= t('total_files') ?></h5>
-                    <p class="card-text fs-4"><?= $fileRepository->getTotalFiles() ?></p>
-                </div>
-            </div>
-        </div>
+        <?php endforeach; ?>
     </div>
     <hr>
     <div class="row">
@@ -132,8 +143,9 @@ $promotions = $promotionRepository->getPendingPromotions();
                     <table class="table table-hover mb-0">
                         <thead class="table-light">
                         <tr>
-                            <th>#</th>
                             <th><?= t('promotion_name') ?></th>
+                            <th><?= t('university') ?></th>
+                            <th><?= t('admin_requester') ?></th>
                             <th><?= t('promotion_request_date') ?></th>
                             <th class="text-end"><?= t('action') ?></th>
                         </tr>
@@ -141,9 +153,10 @@ $promotions = $promotionRepository->getPendingPromotions();
                         <tbody>
                         <?php foreach ($promotions as $promo): ?>
                             <tr>
-                                <td class="align-middle"><?= $promo['id'] ?></td>
-                                <td class="align-middle fw-bold"><?= htmlspecialchars($promo['name']) ?></td>
-                                <td class="align-middle"><?= date('d/m/Y H:i', strtotime($promo['created_at'])) ?></td>
+                                <td class="align-middle fw-bold"><?= $plain($promo['name']) ?></td>
+                                <td class="align-middle"><?= $plain($promo['university_name']) ?></td>
+                                <td class="align-middle"><?= $promo['requester_email'] !== null ? $plain($promo['requester_email']) : '—' ?></td>
+                                <td class="align-middle"><?= displayDate($promo['created_at']) ?></td>
                                 <td class="text-end">
                                     <form method="POST" class="d-inline">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
@@ -157,7 +170,7 @@ $promotions = $promotionRepository->getPendingPromotions();
                                                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                                                 <input type="hidden" name="reject_promo_id" value="<?= htmlspecialchars($promo['id']) ?>">
                                                 <div class="modal-header">
-                                                    <h5 class="modal-title"><?= t('reject_promotion') ?> : <?= htmlspecialchars($promo['name']) ?></h5>
+                                                    <h5 class="modal-title"><?= t('reject_promotion') ?> : <?= $plain($promo['name']) ?></h5>
                                                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                                                 </div>
                                                 <div class="modal-body">
