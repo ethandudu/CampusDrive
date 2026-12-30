@@ -6,8 +6,8 @@
     "version": "2.0.0",
     "require": {
         "php": ">=8.5",
-        "phpmailer/phpmailer": "^7.5",
-        "twbs/bootstrap": "5.3.8",
+        "phpmailer/phpmailer": "^7.5.3",
+        "twbs/bootstrap": "^5.3.9",
         "aws/aws-sdk-php": "^3.0",
         "ext-fileinfo": "*",
         "ext-pdo": "*",
