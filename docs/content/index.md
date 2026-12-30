@@ -12,6 +12,8 @@ CampusDrive permet aux étudiants d'une même promotion de partager leurs docume
 | Hébergeur d'une instance | [Installation](installation/index.md), puis [Exploitation](installation/exploitation.md) |
 | Développeur | [Architecture](developpement/architecture.md) et [Tests et contribution](developpement/contribuer.md) |
 
+Pour savoir ce qui a changé sur le site, lisez les [Nouveautés](utilisateurs/nouveautes.md).
+
 ## Les rôles
 
 Membre
