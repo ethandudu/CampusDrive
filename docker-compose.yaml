@@ -202,7 +202,7 @@ services:
 
   # Create the bucket on startup if it doesn't exist, then stop.
   seaweed-init:
-    image: amazon/aws-cli:2.43.5
+    image: amazon/aws-cli:2.44.8
     restart: "no"
     environment:
       AWS_ACCESS_KEY_ID: ${S3_ADMIN_ACCESS_KEY:?Set S3_ADMIN_ACCESS_KEY in .env}
