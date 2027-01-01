@@ -9,7 +9,7 @@ COPY content content
 # --strict: a broken link stops the build.
 RUN zensical build --clean --strict
 
-FROM nginx/nginx-unprivileged:1.30-alpine
+FROM nginx/nginx-unprivileged:1.31-alpine
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /docs/site /usr/share/nginx/html
